@@ -159,7 +159,7 @@ cp ${OS}/extras/maiad.service /etc/systemd/system/
 
 # maiad helpers
 #yum install -y arc
-yum install -y arj cabextract cpio lzop pax-utils unrar unzoo
+yum install -y arj cabextract cpio lzop unrar unzoo
 
 # a handy tool for a quick check
 cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
