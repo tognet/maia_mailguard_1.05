@@ -6067,7 +6067,7 @@ BEGIN {
 # per-recipient data are kept in an array of n-tuples:
 #   (recipient-address, destiny, done, smtp-response-text, remote-mta, ...)
 sub new     # NOTE: this class is a list, not a hash
-  { my($class) = @_; bless [(undef) x 11], $class }
+  { my($class) = @_; bless [(undef) x 16], $class }
 
 # subs to set or access individual elements of a n-tuple by name
 sub recip_addr       # recipient envelope e-mail address
@@ -6092,6 +6092,18 @@ sub recip_blacklisted_sender  # recip considers this sender blacklisted
   { my($self)=shift; !@_ ? $$self[9] : ($$self[9]=shift) }
 sub recip_score_boost  # recip adds penalty spam points to the final score
   { my($self)=shift; !@_ ? $$self[10] : ($$self[10]=shift) }
+# spam check results for this recipient, as amavisd-new keeps them per
+# recipient since 2.7.0; the score_boost above is not included in spam_level
+sub spam_level       # score as returned by SpamAssassin
+  { my($self)=shift; !@_ ? $$self[11] : ($$self[11]=shift) }
+sub spam_status      # tests hit, as "tests=NAME=score,..."
+  { my($self)=shift; !@_ ? $$self[12] : ($$self[12]=shift) }
+sub spam_report      # SpamAssassin report
+  { my($self)=shift; !@_ ? $$self[13] : ($$self[13]=shift) }
+sub spam_autolearn   # SpamAssassin autolearn status
+  { my($self)=shift; !@_ ? $$self[14] : ($$self[14]=shift) }
+sub maia_mail_id     # maia_mail item holding this recipient's copy
+  { my($self)=shift; !@_ ? $$self[15] : ($$self[15]=shift) }
 
 sub recip_final_addr {  # return recip_addr_modified if set, else recip_addr
   my($self)=shift;
@@ -8576,8 +8588,8 @@ sub after_chroot_init() {
                    ($_->recip_blacklisted_sender ||
                      ($kill_level=lookup(0,$_->recip_addr,
                                          @{ca('spam_kill_level_maps')}),
-                      defined $spam_level && defined $kill_level &&
-                      $spam_level + $_->recip_score_boost >= $kill_level) )
+                      defined $_->spam_level && defined $kill_level &&
+                      $_->spam_level + $_->recip_score_boost >= $kill_level) )
                  } @{$MSGINFO->per_recip_data}) },
     '1'=> sub { my($tag_level);
                 scalar(grep  # above tag level for any recipient?
@@ -8585,8 +8597,8 @@ sub after_chroot_init() {
                    ($_->recip_blacklisted_sender ||
                      ($tag_level=lookup(0,$_->recip_addr,
                                         @{ca('spam_tag_level_maps')}),
-                      defined $spam_level && defined $tag_level &&
-                      $spam_level + $_->recip_score_boost >= $tag_level) )
+                      defined $_->spam_level && defined $tag_level &&
+                      $_->spam_level + $_->recip_score_boost >= $tag_level) )
                  } @{$MSGINFO->per_recip_data}) },
     '2'=> sub { my($tag2_level);
                 scalar(grep  # above tag2 level for any recipient?
@@ -8594,8 +8606,8 @@ sub after_chroot_init() {
                    ($_->recip_blacklisted_sender ||
                      ($tag2_level=lookup(0,$_->recip_addr,
                                          @{ca('spam_tag2_level_maps')}),
-                     defined $spam_level && defined $tag2_level &&
-                     $spam_level + $_->recip_score_boost >= $tag2_level) )
+                     defined $_->spam_level && defined $tag2_level &&
+                     $_->spam_level + $_->recip_score_boost >= $tag2_level) )
                  } @{$MSGINFO->per_recip_data}) },
     # macros f, T, C, B will be defined for each notification as appropriate
     # (representing From:, To:, Cc:, and Bcc: respectively)
@@ -9508,8 +9520,23 @@ sub check_mail($$$$) {
            do_log(5, "sender white/blacklisted, skipping spam_scan");
          } else {
            $which_section = "spam_scan";
-           ($spam_level, $spam_status, $spam_report, $autolearn_status) =
+           my($spam_results) =
              Amavis::SpamControl::spam_scan($conn, $msginfo, $av_status);
+           # each result goes to the recipients it applies to
+           my($per_recip_data) = $msginfo->per_recip_data;
+           for my $h (@$spam_results) {
+             for my $r (@$per_recip_data[split(/,/, $h->{recip_ind_list})]) {
+               $r->spam_level($h->{spam_level});
+               $r->spam_status($h->{spam_status});
+               $r->spam_report($h->{spam_report});
+               $r->spam_autolearn($h->{autolearn_status});
+             }
+           }
+           # message-wide values, for code that does not work recipient
+           # by recipient; with one result they equal every recipient's
+           ($spam_level, $spam_status, $spam_report, $autolearn_status) =
+             @{$spam_results->[0]}{qw(spam_level spam_status
+                                      spam_report autolearn_status)};
            prolong_timer($which_section);
            snmp_count('OpsSpamCheck');
            $spam_presence_checked = 1;
@@ -9529,6 +9556,8 @@ sub check_mail($$$$) {
                                $system_default_user_is_local,
     		               $local_domains_ldap, \%local_domains,
                                \@local_domains_acl, $local_domains_re);
+    # the item each recipient's quarantine or cache entry refers to
+    $_->maia_mail_id($mail_id)  for @{$msginfo->per_recip_data};
 
     # SECOND: now that we know what we got, decide what to do with it
 
@@ -9555,19 +9584,19 @@ sub check_mail($$$$) {
 	if ($maia_user_id > 0) {
 	    if ($enable_virus_checking && @virusname) {
 	        if ($enable_stats_tracking) {
-		    maia_record_viruses($dbh, $mail_id, @virusname);
+		    maia_record_viruses($dbh, $r->maia_mail_id, @virusname);
 		}
 		$mail_type = "V";
-		maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+		maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
 	    } elsif ($enable_banned_files_checking && @banned_filename) {
 	        if ($enable_stats_tracking) {
-	            maia_record_banned_files($dbh, $mail_id, @banned_filename);
+	            maia_record_banned_files($dbh, $r->maia_mail_id, @banned_filename);
 	        }
 	        $mail_type = "F";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
@@ -9605,7 +9634,7 @@ sub check_mail($$$$) {
           # an item which merely could not be scanned is always kept in
           # quarantine, whatever the recipient's discard setting is
           if ($maia_user_id > 0 && !$unscannable) {
-	      maia_discard_if_requested($dbh, $mail_id, $maia_user_id, 
+	      maia_discard_if_requested($dbh, $r->maia_mail_id, $maia_user_id, 
                                         $r->recip_addr, $mail_type);
           }
         }
@@ -9623,6 +9652,9 @@ sub check_mail($$$$) {
       my($final_destiny) = c('final_spam_destiny');
       for my $r (@{$msginfo->per_recip_data}) {
         next  if $r->recip_done;  # already dealt with
+        # this recipient's own spam check results
+        my($spam_level, $spam_status, $autolearn_status) =
+          ($r->spam_level, $r->spam_status, $r->spam_autolearn);
 
         $maia_user_id = maia_get_recipient_id($dbh, $r->recip_addr,
 	                                      $system_default_user_is_local,
@@ -9633,7 +9665,7 @@ sub check_mail($$$$) {
 	    # Sender is whitelisted
 	    if ($r->recip_whitelisted_sender) {
 	        $mail_type = "W";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
@@ -9655,17 +9687,17 @@ sub check_mail($$$$) {
         if ($maia_user_id > 0) {
 	    if ($r->recip_blacklisted_sender) {
 	        $mail_type = "L";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
 	    } else {
 	        if ($enable_stats_tracking) {
-	            maia_record_tests($dbh, $mail_id, $spam_status, 
+	            maia_record_tests($dbh, $r->maia_mail_id, $spam_status, 
                                       $spam_level, $autolearn_status);
 		}
 	        $mail_type = "S";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 	                             $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
@@ -9693,7 +9725,7 @@ sub check_mail($$$$) {
                             ) . ", id=$am_id");
           $r->recip_done(1);
           if ($maia_user_id > 0) {
-	      maia_discard_if_requested($dbh, $mail_id, $maia_user_id, 
+	      maia_discard_if_requested($dbh, $r->maia_mail_id, $maia_user_id, 
                                         $r->recip_addr, $mail_type);
           }
         }
@@ -9729,7 +9761,7 @@ sub check_mail($$$$) {
                                                 $local_domains_re);
           if ($maia_user_id > 0) {
 	      $mail_type = "B";
-	      maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	      maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                    $enable_stats_tracking,
                                    $enable_false_negative_management,
                                    $enable_spamtraps, $mail_type);
@@ -9748,7 +9780,7 @@ sub check_mail($$$$) {
                       ) . ", id=$am_id - $reason");
             $r->recip_done(1);
             if ($maia_user_id > 0) {
-                maia_discard_if_requested($dbh, $mail_id, $maia_user_id, 
+                maia_discard_if_requested($dbh, $r->maia_mail_id, $maia_user_id, 
                                           $r->recip_addr, $mail_type);
             }
             $any_badh++;
@@ -9818,6 +9850,9 @@ sub check_mail($$$$) {
         # any recipient not marked as 'done' will receive the mail as 'H'am
         for my $r (@{$msginfo->per_recip_data}) {
             next if $r->recip_done;
+            # this recipient's own spam check results
+            my($spam_level, $spam_status, $autolearn_status) =
+              ($r->spam_level, $r->spam_status, $r->spam_autolearn);
             $maia_user_id = maia_get_recipient_id($dbh, $r->recip_addr,
                                                   $system_default_user_is_local,
                                                   $local_domains_ldap, 
@@ -9827,7 +9862,7 @@ sub check_mail($$$$) {
             if ($maia_user_id > 0) {
 
                 if ($enable_stats_tracking) {
-                    maia_record_tests($dbh, $mail_id, $spam_status, 
+                    maia_record_tests($dbh, $r->maia_mail_id, $spam_status, 
                                       $spam_level, $autolearn_status);
                 }
 
@@ -9837,7 +9872,7 @@ sub check_mail($$$$) {
 	            defined $spam_level && $spam_level >=
                     lookup(0,$r->recip_addr, @{ca('spam_tag2_level_maps')}) &&
                     $spam_level < lookup(0,$r->recip_addr, @{ca('spam_kill_level_maps')})) {
- 	            maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+ 	            maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                          $enable_stats_tracking,
                                          $enable_false_negative_management,
                                          $enable_spamtraps, "P");
@@ -9849,12 +9884,12 @@ sub check_mail($$$$) {
 
                         # User has requested that no ham be cached for him
                         do_log(3, sprintf("Maia: [check_mail] Not caching ham at the request of user %ld", $maia_user_id));
-                        maia_delete_mail_recipient_reference($dbh, $mail_id,
+                        maia_delete_mail_recipient_reference($dbh, $r->maia_mail_id,
                                                              $maia_user_id);
 
                     } else {
 
-                        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+                        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                              $enable_stats_tracking,
 		                             $enable_false_negative_management,
                                              $enable_spamtraps, "H");
@@ -10017,7 +10052,8 @@ sub check_mail($$$$) {
         else { do_log(1, "NOTICE: $msg, mail intentionally dropped") }
         $msginfo->dsn_sent(2);  # pretend the message was bounced
       } elsif (defined $spam_level &&
-               !grep { $spam_level + $_->recip_score_boost <
+               !grep { !defined $_->spam_level ||
+                       $_->spam_level + $_->recip_score_boost <
                        lookup(0,$_->recip_addr,
                               @{ca('spam_dsn_cutoff_level_maps')}) }
                      @{$msginfo->per_recip_data} ) {
@@ -10105,6 +10141,7 @@ sub check_mail($$$$) {
         # that a per-recipient expansion semantics is expected
         $mybuiltins{'.'}++;
         my($recip) = $r->recip_addr;
+        my($spam_level)  = $r->spam_level;  # this recipient's own score
         my($smtp_resp)   = $r->recip_smtp_response;
         my($qrecip_addr) = scalar(qquote_rfc2821_local($recip));
         $mybuiltins{'D'} = $mybuiltins{'O'} = $mybuiltins{'N'} = undef;
@@ -10158,6 +10195,12 @@ sub check_mail($$$$) {
     section_time('update_snmp');
 
   };  # end eval
+  # every mail item stored for this message (an undefined id is passed
+  # on once, as before; both routines below ignore it)
+  my(%seen_mail_id);
+  my(@mail_ids) = grep { !$seen_mail_id{defined $_ ? $_ : ''}++ }
+                       ($mail_id, map { $_->maia_mail_id }
+                                      @{$msginfo->per_recip_data});
   if ($@ ne '') {
     chomp($@);
     my($timed_out) = $@ =~ /\btimed out\z/ ? 1 : 0;
@@ -10173,9 +10216,9 @@ sub check_mail($$$$) {
       next  if $r->recip_done;
       $r->recip_smtp_response($smtp_resp); $r->recip_done(1);
     }
-    maia_delete_mail($dbh, $mail_id);
+    maia_delete_mail($dbh, $_)  for @mail_ids;
   } else {
-    maia_cleanup($dbh, $mail_id);
+    maia_cleanup($dbh, $_)  for @mail_ids;
   }
   maia_disconnect($dbh);
   # evidence is preserved in case of trouble only if that is allowed
@@ -10302,6 +10345,10 @@ sub add_forwarding_header_edits_per_recip($$$$$$$$$$$) {
   my($first) = 1; my($cluster_key); my($cluster_full_spam_status);
   for my $r (@per_recip_data) {
     my($recip) = $r->recip_addr;
+    # this recipient's own spam check results; recipients whose results
+    # differ get different X-Spam-Status and so fall in different clusters
+    my($spam_level, $spam_status, $spam_report) =
+      ($r->spam_level, $r->spam_status, $r->spam_report);
     my($is_local,$blacklisted,$whitelisted,$boost,$tag_level,$tag2_level,
        $do_tag_virus_checked,$do_tag_virus,$do_tag_banned,$do_tag_badh,
        $do_tag,$do_tag2,$do_subj,$do_subj_u,$subject_tag,$subject_tag2);
@@ -14445,10 +14492,13 @@ sub white_black_list($$$$$$) {
   ($any_w+$any_b, $all);
 }
 
-# - returns true if spam detected,
-# - returns 0 if no spam found,
-# - throws exception (die) in case of errors,
-#   or just returns undef if it did not complete its jobs
+# - returns a reference to a list of results, as amavisd-new does since
+#   2.7.0; each result is a hash: recip_ind_list (comma-separated indices
+#   into per_recip_data of the recipients it applies to), spam_level,
+#   spam_status, spam_report and autolearn_status. There is one result,
+#   applying to every recipient. The values are undef if SpamAssassin was
+#   not called (a message over sa_mail_body_size_limit) or timed out.
+# - throws exception (die) in case of errors
 #
 sub spam_scan($$$) {
   my($conn,$msginfo,$av_status) = @_;
@@ -14621,7 +14671,10 @@ sub spam_scan($$$) {
     unlink($dspam_fname) or die "Can't delete file $dspam_fname: $!";
   }
   do_log(3,"spam_scan: hits=$spam_level $spam_status autolearn=$autolearn_status");
-  ($spam_level, $spam_status, $spam_report, $autolearn_status);
+  my($recip_ind_list) = join(',', 0 .. $#{$msginfo->per_recip_data});
+  [ { recip_ind_list => $recip_ind_list,
+      spam_level => $spam_level, spam_status => $spam_status,
+      spam_report => $spam_report, autolearn_status => $autolearn_status } ];
 }
 
 #sub nomailaudit_to_mime_entity($) {
