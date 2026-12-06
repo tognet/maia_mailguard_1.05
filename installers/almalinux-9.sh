@@ -151,6 +151,9 @@ mkdir -p /etc/maia
 cp maia.conf maiad.conf /etc/maia/
 cp ${OS}/extras/maiad.service /etc/systemd/system/
 
+# 7-Zip: maiad unpacks 7z, xz, lzma, zst and ISO files with it ($sevenzip)
+yum install -y p7zip p7zip-plugins || echo "7-Zip not found"
+
 # maiad helpers
 #yum install -y arc
 yum install -y arj cabextract cpio lzop pax-utils unzoo
