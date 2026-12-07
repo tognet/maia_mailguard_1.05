@@ -180,7 +180,7 @@ pkg install -y php83 php83-bcmath php83-ctype php83-gd php83-iconv \
   php83-pear-Mail php83-pear-Mail_Mime php83-pear-Mail_mimeDecode \
   php83-pear-Math_BigInteger php83-pear-Net_IMAP php83-pear-Net_POP3 \
   php83-pear-Net_SMTP php83-pear-Net_Socket php83-pear-Numbers_Roman \
-  php83-pear-Numbers_Words php83-pear-Pager php83-pecl-mcrypt \
+  php83-pear-Numbers_Words php83-pear-Pager \
   php83-pgsql php83-posix php83-session php83-simplexml php83-sockets \
   php83-sqlite3 php83-tokenizer php83-xml php83-zlib smarty3-php83
 
