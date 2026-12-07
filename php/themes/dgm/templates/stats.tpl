@@ -75,6 +75,11 @@
     </td>
 </tr>
 {/if}
+{if $bayes_own_text}
+<tr>
+    <td class="statsheader2" colspan="12" align="center">{$bayes_own_text}</td>
+</tr>
+{/if}
 {if !$is_a_visitor}
     {if $user_id > 0}
         <tr>
