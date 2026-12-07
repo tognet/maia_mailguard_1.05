@@ -108,6 +108,13 @@ note "SpamAssassin's rules"
 rules=$(find /var/db/spamassassin -name '*.cf' 2>/dev/null | wc -l | tr -d ' ')
 if [ "$rules" -ge 20 ]; then ok "sa-update fetched the rules ($rules files)"; else fail "SpamAssassin has $rules rule files in /var/db/spamassassin"; fi
 
+note "PHP"
+if php -m 2>/dev/null | grep -q -x mcrypt; then
+    ok "PHP has the mcrypt extension ($(pkg info -x '^php83-(pecl-)?mcrypt' 2>/dev/null | tr '\n' ' '))"
+else
+    fail "PHP has no mcrypt extension"
+fi
+
 note "configtest.pl"
 /usr/local/share/maia-mailguard/scripts/configtest.pl >/tmp/configtest.log 2>&1
 status=$?
@@ -203,10 +210,7 @@ fi
 echo "$page" | sed -e 's/<[^>]*>/ /g' -e 's/&nbsp;/ /g' | tr -s ' \t' ' ' | grep -v '^ *$' | cut -c1-160 | head -n 80
 if echo "$page" | grep -q -i -e 'Fatal error' -e 'Parse error' -e 'Uncaught'; then
     fail "admin/configtest.php ends in a PHP error"
-elif echo "$page" | sed -e 's/<[^>]*>/ /g' | grep -i 'FAILED' | grep -q -v -i 'mcrypt support missing'; then
-    # The mcrypt extension is no longer in FreeBSD's packages. Maia runs
-    # without it (mail in the database is then not encrypted), but this page
-    # still reports its absence as a failure: that one row is let through.
+elif echo "$page" | grep -q -i 'FAILED'; then
     fail "admin/configtest.php reports a failure, above"
 else
     ok "admin/configtest.php has nothing to complain about"
