@@ -5,6 +5,27 @@
 
 DBG=0
 
+# Unattended install: with MAIA_INSTALL_UNATTENDED=1 in the environment and
+# the parameters in installer.tmpl, nothing is asked, and a step that needs
+# attention stops the install instead of waiting for Enter
+# (see docs/freebsd-unattended-install.txt).
+UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
+
+# wait for Enter, unless the install is unattended
+pause() {
+  [ "$UNATTENDED" = "1" ] || read junk
+}
+
+# a step failed: someone at the terminal can look into it and press Enter
+# to go on; an unattended install stops here
+needs_attention() {
+  if [ "$UNATTENDED" = "1" ]; then
+    echo "unattended install: stopping here" >&2
+    exit 1
+  fi
+  read junk
+}
+
 echo
 echo "This install script is for FreeBSD 15 and a mysql DB"
 echo "if using postgresql or other DB, you'll need to manually"
@@ -18,7 +39,7 @@ PATH=`pwd`/${OS}/scripts:$PATH
 export PATH
 
 # get the info, write params to a file
-get-info.sh
+get-info.sh || exit 1
 
 echo "If there are no errors, this script will run to completion."
 echo
@@ -28,7 +49,7 @@ echo
 echo "Feel free to take a break!"
 echo
 echo "proceed? "
-read junk
+pause
 
 # install stage 1 packages
 pkg update
@@ -44,7 +65,7 @@ fi
 
 process-changes.sh
 
-if [ $DBG != "0" ]l; then
+if [ $DBG != "0" ]; then
   echo "checkpoint 1"
   read junk
 fi
@@ -118,7 +139,7 @@ DB_INST=`expr $DBINST`
 # install mysql server if called for -
 if [ $DB_INST -eq 1 ]; then
   echo "creating maia database..."
-  pkg install -y mysql80-server
+  pkg install -y mysql84-server
   echo 'mysql_enable="YES"' >> /etc/rc.conf
   service mysql-server start
   sleep 30
@@ -127,13 +148,13 @@ if [ $DB_INST -eq 1 ]; then
   status=$?
   if [ $status -ne 0 ]; then
     echo "*** problem granting maia privileges - db needs attention ***"
-    read
+    needs_attention
   fi
   mysql maia < files/maia-mysql-freebsd.sql
   status=$?
   if [ $status -ne 0 ]; then
     echo "*** problem importing maia schema - db needs attention ***"
-    read
+    needs_attention
   fi
 fi
 
@@ -144,6 +165,17 @@ echo "stage 1 install complete"
 #
 
 cp files/*.cf /usr/local/etc/mail/spamassassin/
+
+# FreeBSD's spamassassin package comes without rules. Until sa-update has
+# fetched them SpamAssassin scores every message 0, and no spam is found.
+echo "fetching the SpamAssassin rules..."
+sa-update
+status=$?
+if [ $status -gt 1 ]; then
+  echo "*** sa-update failed (status $status): SpamAssassin has no rules ***"
+  echo "*** run sa-update once the problem is solved, then restart maiad ***"
+fi
+
 /usr/local/share/maia-mailguard/scripts/load-sa-rules.pl
 
 #
@@ -160,9 +192,16 @@ pkg install -y php83 php83-bcmath php83-ctype php83-gd php83-iconv \
   php83-pear-Mail php83-pear-Mail_Mime php83-pear-Mail_mimeDecode \
   php83-pear-Math_BigInteger php83-pear-Net_IMAP php83-pear-Net_POP3 \
   php83-pear-Net_SMTP php83-pear-Net_Socket php83-pear-Numbers_Roman \
-  php83-pear-Numbers_Words php83-pear-Pager php83-pecl-mcrypt \
+  php83-pear-Numbers_Words php83-pear-Pager \
   php83-pgsql php83-posix php83-session php83-simplexml php83-sockets \
   php83-sqlite3 php83-tokenizer php83-xml php83-zlib smarty3-php83
+
+# mcrypt, in a pkg call of its own: pkg installs nothing when one name of
+# a list is missing, and a missing mcrypt must not leave PHP uninstalled.
+# FreeBSD renamed the package from php83-pecl-mcrypt to php83-mcrypt in
+# November 2026; package sets from before that still have the old name.
+pkg install -y php83-mcrypt || pkg install -y php83-pecl-mcrypt || \
+  echo "*** no mcrypt package found: Maia runs without it ***"
 
 # link Smarty
 ln -s /usr/local/share/smarty3-php83/ /usr/local/share/php/Smarty
