@@ -193,7 +193,9 @@ if echo "$page" | grep -q 'id="loginform"'; then
 else
     fail "no login form at http://127.0.0.1/maia-mailguard/login.php: $(echo "$page" | head -n 5 | cut -c1-200)"
 fi
-page=$(fetch -q -o - "http://127.0.0.1/maia-mailguard/admin/configtest.php" 2>&1)
+if page=$(fetch -q -o - "http://127.0.0.1/maia-mailguard/admin/configtest.php" 2>&1); then :; else
+    fail "admin/configtest.php could not be fetched: $(echo "$page" | head -n 2 | cut -c1-200)"
+fi
 echo "$page" | sed -e 's/<[^>]*>/ /g' -e 's/&nbsp;/ /g' | tr -s ' \t' ' ' | grep -v '^ *$' | cut -c1-160 | head -n 80
 if echo "$page" | grep -q -i -e 'Fatal error' -e 'Parse error' -e 'Uncaught'; then
     fail "admin/configtest.php ends in a PHP error"
