@@ -365,6 +365,10 @@ $sa_timeout = 60;
 #       account, the site-wide database is used.
 #   * A message whose recipients need different databases is scanned
 #       once for each, and stored once for each.
+#   * What SpamAssassin learns by itself from very clear spam and ham
+#       (bayes_auto_learn) goes into both the site-wide database and the
+#       databases of the accounts the message is for, which is how an
+#       account's database gets started.
 #   * Needs SpamAssassin's Bayes database in SQL. The user name in
 #       bayes_sql_override_username stays the site-wide database's name.
 #       If sender reputation (TxRep or AWL) is kept in SQL too,
