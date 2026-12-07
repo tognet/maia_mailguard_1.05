@@ -8,7 +8,7 @@ DBG=0
 # Unattended install: with MAIA_INSTALL_UNATTENDED=1 in the environment and
 # the parameters in installer.tmpl, nothing is asked, and a step that needs
 # attention stops the install instead of waiting for Enter
-# (see docs/unattended-install.txt).
+# (see docs/freebsd-unattended-install.txt).
 UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
 
 # wait for Enter, unless the install is unattended
