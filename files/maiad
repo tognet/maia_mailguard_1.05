@@ -14541,6 +14541,22 @@ sub bayes_usable($) {
   $bayes && $bayes->is_scan_available ? 1 : 0;
 }
 
+# Teaches the Bayes database of the user SpamAssassin works for now that
+# a message is spam, or ham. SpamAssassin's Bayes plugin is called by
+# itself: learning through Mail::SpamAssassin::learn would also have
+# every other plugin learn the message once more, and sender reputation
+# (TxRep) moves a sender's standing each time it is told to learn.
+# Returns true if the message was learned.
+sub bayes_learn($$) {
+  my($mail_obj,$isspam) = @_;
+  for my $plugin (@{$spamassassin_obj->{plugins}->{plugins}}) {
+    next  if ref($plugin) ne 'Mail::SpamAssassin::Plugin::Bayes';
+    return $plugin->learn_message({ isspam => $isspam ? 1 : 0,
+                                    msg => $mail_obj, id => undef });
+  }
+  undef;
+}
+
 # Decides which recipients are scanned together. $account_ids and $notes
 # are references to lists parallel to per_recip_data: the id of the Maia
 # account a recipient's address belongs to in its own right, if that
@@ -14550,6 +14566,11 @@ sub bayes_usable($) {
 #   user   Bayes user name to scan as
 #   own    true if that is an account's own database, false if site-wide
 #   notes  for a site-wide run, why each recipient is in it
+#   also   Bayes user names that learn as well what SpamAssassin learns
+#          by itself in this run (autolearn), so that it reaches both an
+#          account's own database and the site-wide one: the site-wide
+#          name for an account's run; for a site-wide run the accounts
+#          among its recipients, $sa_per_user_bayes_max_runs at most
 # An account's own database is used only if SpamAssassin would use it.
 # If more than $sa_per_user_bayes_max_runs runs would be needed, there is
 # one site-wide run for everyone.
@@ -14561,14 +14582,19 @@ sub bayes_runs($$$) {
                ? int($sa_per_user_bayes_max_runs) : 1;
   my(@note) = map { defined $notes && defined $notes->[$_]
                       ? $notes->[$_] : 'no account of its own' } 0..$last;
-  my(%usable,%own,@order,@site);
+  my(%usable,%own,@order,@site,@account);
   for my $i (0..$last) {
     my($id) = defined $account_ids ? $account_ids->[$i] : undef;
-    if (@order > $max || !defined $id || $id !~ /^([1-9][0-9]*)\z/) {
+    if (!defined $id || $id !~ /^([1-9][0-9]*)\z/) {
       push(@site,$i);
       next;
     }
     my($name) = bayes_user_name($1);
+    $account[$i] = $name;
+    if (@order > $max) {  # too many runs already, no need to ask further
+      push(@site,$i);
+      next;
+    }
     $usable{$name} = bayes_usable($name)  if !exists $usable{$name};
     if (!$usable{$name}) {
       $note[$i] = 'not enough learned yet';
@@ -14583,9 +14609,20 @@ sub bayes_runs($$$) {
       { $note[$_] = "more than $max runs needed"  for @{$own{$name}} }
     @order = ();  @site = (0..$last);
   }
-  my(@runs) = map { +{ inds => $own{$_}, user => $_, own => 1 } } @order;
-  push(@runs, { inds => \@site, user => $bayes_site_user, own => 0,
-                notes => [@note[@site]] })  if @site;
+  # The site-wide run comes first. After an account's run the site-wide
+  # database has learned the message already, and SpamAssassin would then
+  # not learn it by itself in the site-wide run, nor would that run's
+  # accounts learn it.
+  my(@runs);
+  if (@site) {
+    my(%seen);
+    my(@also) = grep { defined $_ && !$seen{$_}++ } @account[@site];
+    $#also = $max-1  if @also > $max;
+    push(@runs, { inds => \@site, user => $bayes_site_user, own => 0,
+                  notes => [@note[@site]], also => \@also });
+  }
+  push(@runs, map { +{ inds => $own{$_}, user => $_, own => 1,
+                       also => [$bayes_site_user] } } @order);
   @runs;
 }
 
@@ -14972,6 +15009,26 @@ sub spam_scan($$$;$$) {
         # my($entity) = nomailaudit_to_mime_entity($mail_obj);
 
           $per_msg_status->finish();
+        }
+        # With a Bayes database for each account, what SpamAssassin has
+        # just learned by itself goes into the other database(s) too
+        # (the status is 'spam' or 'ham', which newer versions of
+        # SpamAssassin follow with ' autolearn_force=...')
+        if ($per_user_bayes && $run->{also} && @{$run->{also}} &&
+            $autolearn_status =~ /^(spam|ham)\b/) {
+          my($learned_as) = $1;
+          alarm($sa_timeout)  if $sa_timeout > 0;
+          my(@learned);
+          for my $name (@{$run->{also}}) {
+            set_sa_user($name);
+            push(@learned,$name)
+              if bayes_learn($mail_obj, $learned_as eq 'spam');
+          }
+          alarm(0);
+          do_log(2, sprintf("spam_scan: autolearn=%s by %s, also learned by %s",
+                            $learned_as, $run->{user},
+                            !@learned ? 'nobody' : join(', ',@learned)));
+          section_time('SA learn');
         }
       };
       section_time('SA check');
