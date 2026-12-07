@@ -265,9 +265,12 @@ if ($emails_to_process > 0) {
                     $emails_to_process, ($emails_to_process == 1 ? '' : 's'), 
                     $num_workers, ($num_workers == 1 ? '' : 's')));
 
-   # Start only as many workers as we need
-   if ($emails_to_process < $num_workers) {
-      $num_workers = $emails_to_process;
+   # Start only as many workers as we need. All rows of one mail item go to
+   # the same worker, so with few items some queues are empty; the ones in
+   # use are always the first.
+   my $queues_in_use = grep { defined $queue[$_] && @{$queue[$_]} } 1 .. $num_workers;
+   if ($queues_in_use < $num_workers) {
+      $num_workers = $queues_in_use;
       output(LOG_INFO, $wid, $prefix, sprintf("Reducing number of workers to %d for efficiency", $num_workers));
    }
 
@@ -741,7 +744,15 @@ EOQ
 			$query .= " OR maia_mail.score <= $autolearn_ham_threshold";
 		}		
 	}
-	$query .= ");";
+	$query .= ")";
+	# All rows of one mail item together, in the order they are to be learned.
+	# The last one learned decides how SpamAssassin keeps the item, so a
+	# confirmation comes after an automatic decision, and a spam confirmation
+	# after a ham one: confirmed spam always wins.
+	$query .= " ORDER BY maia_mail.id, " .
+	          "CASE maia_mail_recipients.type WHEN 'C' THEN 4 WHEN 'G' THEN 3 " .
+	          "WHEN 'S' THEN 2 WHEN 'H' THEN 1 ELSE 0 END, " .
+	          "maia_mail_recipients.recipient_id";
 
 	my $sth = $dbh->prepare($query)
 	   or fatal($wid, "Prepare failed: " . $dbh->errstr);
@@ -765,12 +776,23 @@ EOQ
 		$dsth->finish;
 	}
 
-	# Assign tasks to workers in an alternating sequence
-	# to distribute the load as evenly as possible.
+	# Assign mail items to workers in an alternating sequence to
+	# distribute the load as evenly as possible. Every row of one mail
+	# item (one per recipient) goes to the same worker. Workers learn at
+	# the same time, and SpamAssassin's check for an already learned
+	# message does not hold between two of them, so the same message
+	# learned by two workers at once was counted twice. A worker handles
+	# its queue in order, one row after another.
 	my $i = 1;
 	my $emails_to_process = 0;
+	my %worker_for_mail = ();
 	while (my @row = $sth->fetchrow_array()) {
 		my $mailid = $row[0];
+		my $worker = $worker_for_mail{$mailid};
+		if (!defined $worker) {
+			$worker = $worker_for_mail{$mailid} = $i;
+			$i++; if ($i > $num_workers) { $i = 1; }
+		}
 		my $recipid = $row[1];
 		my $type = $row[2];
 		my $size = $row[3];
@@ -789,9 +811,8 @@ EOQ
 			                         $recipid =~ /^([1-9][0-9]*)$/ && !$default_account{$recipid})
 			                        ? "maia-user-$1" : undef),
 		};
-	    push (@{$queue[$i]}, $task);
+	    push (@{$queue[$worker]}, $task);
 	    $emails_to_process++;
-		$i++; if ($i > $num_workers) { $i = 1; }
 	}
 	$sth->finish;
 	section_time($wid, $timer, 'master-db-fetch-all');
@@ -1208,8 +1229,7 @@ sub do_report($$$$$) {
     if ($dry_run) {
 	
 	   my $prefix = "Worker $wid";
-	   my $text = sprintf("DRY RUN: Pretending to %sreport spam to ",
-	                       ($learn ? 'learn and ' : ''));
+	   my $text = "DRY RUN: Pretending to report spam to ";
 	   output(LOG_DEBUG_WORKER, $wid, $prefix, $text . 'Razor') if !$no_razor;
 	   output(LOG_DEBUG_WORKER, $wid, $prefix, $text . 'Pyzor') if !$no_pyzor;
 	   output(LOG_DEBUG_WORKER, $wid, $prefix, $text . 'DCC') if !$no_dcc;
@@ -1225,9 +1245,10 @@ sub do_report($$$$$) {
        my $mail_obj = prepare_message($wid, $timer, $msg);
 	   fatal($wid, "Failed to prepare message") if (!$mail_obj);
 
-       # Only perform Bayes training if learning is enabled
-       # and the spam was not already correctly auto-learned
-       $sa->{conf}->{bayes_learn_during_report} = ($learn && !$autospam);
+       # Report only. Where the item is to be learned as well, the caller
+       # does that with do_learn, which tells whether Bayes did learn it;
+       # report_as_spam would learn it without saying so.
+       $sa->{conf}->{bayes_learn_during_report} = 0;
        $reported = $sa->report_as_spam($mail_obj, 
                     {
                       dont_report_to_razor => $no_razor,
@@ -1543,6 +1564,12 @@ EOQ
 
     section_time($wid, $timer, 'worker-db-init');
 
+    # The contents of the mail item last fetched. Every row of one item is
+    # on this worker, one after another, and the item is deleted once no
+    # row disagrees; with a Bayes database for each account, a later
+    # recipient's row still teaches that account's own database from this.
+    my ($item_id, $item_contents);
+
     # Emails in each worker's queue are processed serially
     foreach my $email (@$queue) {
 		my $mailid = $email->{mailid};
@@ -1599,13 +1626,16 @@ EOQ
 		   if (defined $own) {
 		      $sth->execute($mailid)
 		         or fatal($wid, "Execute failed: " . $dbh->errstr);
-		      $contents = "";
 		      if (my @row = $sth->fetchrow_array()) {
-		         $contents = $row[0];
+		         $contents = (defined $row[0] ? $row[0] : "");
+		         if (defined $key) {
+		            $contents = decrypt_text($wid, $key, $contents);
+		         }
+		         ($item_id, $item_contents) = ($mailid, $contents);
+		      } elsif (defined $item_id && $item_id == $mailid) {
+		         $contents = $item_contents;
 		      }
-		      if (defined $key) {
-		         $contents = decrypt_text($wid, $key, $contents);
-		      }
+		      $sth->finish;
 		   }
 
         # Everything else needs SpamAssassin's attention
@@ -1614,16 +1644,34 @@ EOQ
 		   $sth->execute($mailid)
 			   or fatal($wid, "Execute failed: " . $dbh->errstr);
 
+		   my $found = 0;
 		   $contents = "";
 		   if (my @row = $sth->fetchrow_array()) {
-				$contents = $row[0];
+				$found = 1;
+				$contents = (defined $row[0] ? $row[0] : "");
 		   }
+		   $sth->finish;
 
-	       if (defined $key) {
+	       if ($found && defined $key) {
 		      $contents = decrypt_text($wid, $key, $contents);
 	       }
+	       if ($found) {
+		      ($item_id, $item_contents) = ($mailid, $contents);
+	       } else {
+		      # gone: an account's own database may still learn the copy
+		      # kept from the item's earlier row
+		      $contents = ((defined $item_id && $item_id == $mailid) ? $item_contents : undef);
+	       }
 
-	       if ($learn && !$report) { # no reporting, so learn all whether confirmed or not
+	       # The item is gone when another recipient's row of it was handled
+	       # just before this one and left no rows that disagree. There is
+	       # nothing to learn: giving SpamAssassin the missing contents would
+	       # have it learn an empty message.
+	       if (!$found) {
+	          output(LOG_DEBUG, $wid, $prefix, sprintf("Skipping email %d (already handled for another recipient)", $mailid));
+	          $skipped++;
+
+	       } elsif ($learn && !$report) { # no reporting, so learn all whether confirmed or not
 
 		      if (do_learn($wid, $timer, $sa, $contents, $isspam)) {
 			     ($isspam ? $learned_spam++ : $learned_ham++);
@@ -1654,10 +1702,21 @@ EOQ
               if ($type eq 'C' || 
                   ($type eq 'S' && defined($autoreport_spam_threshold) && $score >= $autoreport_spam_threshold)) {
 
-		         if (do_report($wid, $timer, $sa, $contents, $autospam)) {
-			        $reported_spam++;
-                    $learned_spam++;
+		         # Learn and report separately, so that each is counted for
+		         # what it did: a report can fail, or find no reporting
+		         # method, after Bayes has learned the message. Spam that
+		         # was already correctly auto-learned is only reported.
+		         my $did_learn = (!$autospam && do_learn($wid, $timer, $sa, $contents, 1));
+		         my $did_report = do_report($wid, $timer, $sa, $contents, $autospam);
+		         $learned_spam++ if $did_learn;
+		         $reported_spam++ if $did_report;
+		         if ($did_learn && $did_report) {
                     output(LOG_DEBUG, $wid, $prefix, sprintf("Learned mail item %d as spam and reported it", $mailid));
+		         } elsif ($did_learn) {
+                    output(LOG_DEBUG, $wid, $prefix, sprintf("Learned mail item %d as spam, but could not report it", $mailid));
+		         } elsif ($did_report) {
+                    output(LOG_DEBUG, $wid, $prefix, sprintf("Reported mail item %d%s", $mailid,
+                                                  ($autospam ? " (already auto-learned as spam)" : "")));
 		         } else {
 	                output(LOG_DEBUG, $wid, $prefix, sprintf("Skipping email %d (SpamAssassin)", $mailid));
 	                $skipped++;
