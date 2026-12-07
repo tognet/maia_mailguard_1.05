@@ -1,0 +1,61 @@
+name: freebsd
+
+# Installs Maia Mailguard on a fresh FreeBSD with the installer for that
+# release, unattended, and sends mail through it: clean, spam, and the EICAR
+# test file plain and in ZIP, RAR and 7z archives.
+#
+# GitHub has no FreeBSD runners. The vmactions/freebsd-vm action starts a
+# FreeBSD virtual machine on the Linux runner and runs the commands in it.
+on:
+  pull_request:
+    paths:
+      - 'freebsd/**'
+      - 'installers/freebsd-*.sh'
+      - 'files/**'
+      - 'maia_scripts/**'
+      - 'maia_templates/**'
+      - 'php/**'
+      - 'tests/freebsd/**'
+      - '.github/workflows/freebsd.yml'
+  push:
+    branches: [maiad-hardening]
+    paths:
+      - 'freebsd/**'
+      - 'installers/freebsd-*.sh'
+      - 'files/**'
+      - 'maia_scripts/**'
+      - 'maia_templates/**'
+      - 'php/**'
+      - 'tests/freebsd/**'
+      - '.github/workflows/freebsd.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freebsd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: FreeBSD ${{ matrix.release }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        # "14" is the newest 14.x the action has.
+        release: ['15.1', '14']
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install on a fresh FreeBSD, then send mail through it
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: ${{ matrix.release }}
+          copyback: false
+          prepare: |
+            pkg install -y python3
+          run: |
+            sh tests/freebsd/install-and-test.sh
