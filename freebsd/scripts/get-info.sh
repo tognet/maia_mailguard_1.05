@@ -7,12 +7,12 @@ localdb=0
 
 # Unattended install: with MAIA_INSTALL_UNATTENDED=1 nothing is asked, and
 # the parameters are taken from an installer.tmpl that is already there
-# (see docs/unattended-install.txt).
+# (see docs/freebsd-unattended-install.txt).
 if [ "${MAIA_INSTALL_UNATTENDED:-0}" = "1" ]; then
   if [ ! -s installer.tmpl ]; then
     echo "MAIA_INSTALL_UNATTENDED=1 needs the parameters in installer.tmpl," >&2
     echo "in the directory the installer is run from; see" >&2
-    echo "docs/unattended-install.txt" >&2
+    echo "docs/freebsd-unattended-install.txt" >&2
     exit 1
   fi
   for param in HOST FQDN DOMAIN DBSERVER DBUSER DBNAME MAIAPASS WEBSRV
