@@ -90,15 +90,18 @@ sub address_domain($);
 sub clear_awl($$$);
 sub clear_bayes($$$);
 sub dedupe($);
+sub delete_account_bayes($$$$);
 sub delete_address($$$$);
 sub delete_domain($$$$);
 sub delete_domain_admin_references($$$$);
 sub delete_mail($$$$);
 sub delete_mail_reference($$$$);
+sub delete_orphan_account_bayes($$$);
 sub delete_user_mail_references($$$$);
 sub delete_user_wb_entries($$$$);
 sub delete_wb_entry($$$$$);
 sub expire_bayes($$$);
+sub expire_account_bayes($$$);
 sub fatal($);
 sub filter_addresses($$$);
 sub filter_domains($$);
@@ -123,6 +126,7 @@ sub valid_domain($);
 sub reset_password($$$$$);
 sub convert_address_to_user_id($$$$);
 sub link_address_from_ldif($$$$$$$$$$$);
+sub move_account_bayes($$$$$);
 sub import_wblist_csv($$$$);
 sub export_wblist_csv($$$$);
 
@@ -245,9 +249,9 @@ if ($help) {
            "   --routing-domain domain            : routing domain (see config.php)\n" .
            "   --auth-method method               : authentication method (see config.php)\n" .
            "   --authentication-method method     : same as --auth-method\n" .
-           "   --clear-bayes                      : empty the Bayes database\n" .
+           "   --clear-bayes                      : empty the Bayes database (the site-wide one and every account's own)\n" .
            "   --clear-awl                        : empty the AWL database\n" .
-           "   --expire-bayes                     : expire Bayes tokens\n" .
+           "   --expire-bayes                     : expire Bayes tokens (the site-wide database and every account's own)\n" .
            "   --prune-awl [min]                  : prune the AWL database, removing entries with less than [min] occurrences\n" .
            "   --sa-learn path                    : path to your sa-learn script\n" .
            "   --help                             : display this help text\n" .
@@ -420,6 +424,7 @@ if ($clear_bayes) {
     clear_bayes($dbh, $debug, $quiet);
 } elsif ($expire_bayes) {
     expire_bayes($sa_learn, $debug, $quiet);
+    expire_account_bayes($dbh, $debug, $quiet);
 }
 
 # AWL clear/prune
@@ -1291,6 +1296,8 @@ sub delete_address($$$$) {
             $sth3->execute($maia_user_id)
             or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
 
+            delete_account_bayes($dbh, $maia_user_id, $debug, $quiet);
+
             delete_user_mail_references($dbh, $maia_user_id, $debug, $quiet);
             delete_user_wb_entries($dbh, $maia_user_id, $debug, $quiet);
         } else {
@@ -1586,6 +1593,11 @@ sub link_address($$$$$$$$$$) {
     $sth->execute($account_maia_users_id, $address_users_id)
         or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
 
+    # the old account's own Bayes database becomes the account's if it has
+    # learned nothing of its own yet; otherwise it is discarded
+    move_account_bayes($dbh, $address_maia_users_id, $account_maia_users_id, $debug, $quiet);
+    delete_account_bayes($dbh, $address_maia_users_id, $debug, $quiet);
+
     # now remove orphan in maia_users
     $query = "DELETE FROM maia_users WHERE id=?";
     $sth = $dbh->prepare($query)       
@@ -1779,12 +1791,14 @@ sub address_domain($) {
 }
 
 
-# Empty the Bayes database of all token records
+# Empty the Bayes database of all token records: the site-wide database and,
+# with a Bayes database for each account ($sa_per_user_bayes), every
+# account's own.
 sub clear_bayes($$$) {
     my($dbh, $debug, $quiet) = @_;
     my($sth, $query);
 
-    output("Erasing the SpamAssassin Bayes database")
+    output("Erasing the SpamAssassin Bayes database (the site-wide one and every account's own)")
         if (!$quiet);
 
     output("Clearing the maia.bayes_token table")
@@ -1861,6 +1875,228 @@ sub expire_bayes($$$) {
             output($line);
         }
     }
+}
+
+
+# Expire tokens from the Bayes databases kept for each account with
+# $sa_per_user_bayes (see maiad.conf), the SpamAssassin Bayes users named
+# maia-user-<account id>. sa-learn cannot do this: bayes_sql_override_username,
+# which names the site-wide database, keeps it on that one. Here SpamAssassin
+# is told each account's user name in turn with that setting cleared, as maiad
+# and process-quarantine.pl do.
+#
+# As SpamAssassin's expiry always does, tokens are only removed from a
+# database that holds more than about 101,000 of them (bayes_expiry_max_db_size
+# and the 100,000 SpamAssassin always keeps); below that only the time of the
+# expiry is recorded.
+#
+# First the databases of accounts that no longer exist are removed: those
+# left by deletions before Maia removed them itself, or recreated when maiad
+# finished learning a message just after its account was deleted.
+sub expire_account_bayes($$$) {
+    my($dbh, $debug, $quiet) = @_;
+    my($sth, $query);
+
+    delete_orphan_account_bayes($dbh, $debug, $quiet);
+
+    # the accounts' Bayes databases, and the number of tokens each holds
+    $query = "SELECT username, token_count FROM bayes_vars " .
+             "WHERE username LIKE 'maia-user-%' ORDER BY id";
+    $sth = $dbh->prepare($query)
+               or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
+    $sth->execute()
+        or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+    my @names = ();
+    my %tokens_before = ();
+    while (my @row = $sth->fetchrow_array()) {
+        next if !defined($row[0]) || $row[0] !~ /^(maia-user-[0-9]+)$/;
+        push(@names, $1);
+        $tokens_before{$1} = $row[1] || 0;
+    }
+    $sth->finish;
+    if (!@names) {
+        output("No account has a Bayes database of its own")
+            if ($debug);
+        return;
+    }
+
+    output(sprintf("Expiring tokens from the Bayes databases of %d account%s",
+                   scalar(@names), (@names == 1 ? "" : "s")))
+        if (!$quiet);
+
+    my $sa = eval {
+        require Mail::SpamAssassin;
+        my $obj = Mail::SpamAssassin->new({ debug => ($debug ? 'bayes' : undef),
+                                            dont_copy_prefs => 1 });
+        $obj->init(1);
+        $obj;
+    };
+    if (!$sa) {
+        my $why = $@;  chomp($why);
+        output("Warning: the accounts' Bayes databases were not expired: " .
+               "SpamAssassin could not be loaded ($why)");
+        return;
+    }
+    my $conf = $sa->{conf};
+    if (!$conf->{use_bayes}) {
+        output("Warning: the accounts' Bayes databases were not expired: " .
+               "Bayes is turned off in SpamAssassin (use_bayes)");
+        $sa->finish;
+        return;
+    }
+    if (($conf->{bayes_store_module} || '') !~
+            /^Mail::SpamAssassin::BayesStore::(?:SQL|MySQL|PgSQL)$/) {
+        output("Warning: the accounts' Bayes databases were not expired: " .
+               "SpamAssassin's Bayes database is not kept in SQL (bayes_store_module)");
+        $sa->finish;
+        return;
+    }
+    # with this set, every user name would lead to the site-wide database
+    $conf->{bayes_sql_override_username} = '';
+
+    foreach my $name (@names) {
+        my $ok = eval {
+            $sa->{bayes_scanner}->force_close(1) if $sa->{bayes_scanner};
+            $sa->signal_user_changed({ username => $name,
+                                       user_dir => $sa->{user_dir},
+                                       userstate_dir => $sa->{userstate_dir} });
+            $sa->init_learner({ force_expire => 1,
+                                learn_to_journal => 0,
+                                wait_for_lock => 1,
+                                caller_will_untie => 1 });
+            $sa->rebuild_learner_caches({ verbose => $debug });
+            $sa->finish_learner();
+            1;
+        };
+        if (!$ok) {
+            my $why = $@;  chomp($why);
+            output("Warning: the Bayes database of $name could not be expired: $why");
+        }
+    }
+    $sa->finish;
+
+    # what was removed
+    $query = "SELECT token_count FROM bayes_vars WHERE username = ?";
+    $sth = $dbh->prepare($query)
+               or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
+    my $removed = 0;
+    foreach my $name (@names) {
+        $sth->execute($name)
+            or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+        my ($after) = $sth->fetchrow_array();
+        $after = 0 if !defined($after);
+        my $gone = $tokens_before{$name} - $after;
+        $removed += $gone if $gone > 0;
+        output(sprintf("%s: %d tokens, %d removed", $name, $after, ($gone > 0 ? $gone : 0)))
+            if ($debug);
+    }
+    $sth->finish;
+    output(sprintf("%d token%s removed from the accounts' Bayes databases",
+                   $removed, ($removed == 1 ? "" : "s")))
+        if (!$quiet);
+}
+
+
+# Delete the Bayes database SpamAssassin keeps for one account with
+# $sa_per_user_bayes (see maiad.conf), named maia-user-<account id>. Done
+# whatever that setting is now, since it may have been on before. If the
+# Bayes tables cannot be read (SpamAssassin's Bayes data is kept elsewhere),
+# nothing is done.
+sub delete_account_bayes($$$$) {
+    my($dbh, $maia_user_id, $debug, $quiet) = @_;
+    my $name = "maia-user-" . int($maia_user_id);
+
+    my $ok = eval {
+        local $dbh->{RaiseError} = 1;
+        local $dbh->{PrintError} = 0;
+        my $ids = $dbh->selectcol_arrayref("SELECT id FROM bayes_vars WHERE username = ?",
+                                           undef, $name);
+        foreach my $bayes_id (@$ids) {
+            output("Deleting the Bayes database of $name") if ($debug);
+            foreach my $table ("bayes_token", "bayes_seen", "bayes_expire", "bayes_vars") {
+                $dbh->do("DELETE FROM $table WHERE id = ?", undef, $bayes_id);
+            }
+        }
+        1;
+    };
+    if (!$ok && $debug) {
+        my $why = $@;  chomp($why);
+        output("The Bayes database of $name was not deleted: $why");
+    }
+}
+
+
+# When one account is merged into another, the old account's Bayes database
+# becomes the new account's if the new account has learned nothing of its
+# own yet. Otherwise it is left to be deleted: the two cannot be added
+# together.
+sub move_account_bayes($$$$$) {
+    my($dbh, $old_id, $new_id, $debug, $quiet) = @_;
+    my $old_name = "maia-user-" . int($old_id);
+    my $new_name = "maia-user-" . int($new_id);
+    return if $old_name eq $new_name;
+
+    my $ok = eval {
+        local $dbh->{RaiseError} = 1;
+        local $dbh->{PrintError} = 0;
+        my $query = "SELECT id, ham_count, spam_count FROM bayes_vars WHERE username = ?";
+        my $old_row = $dbh->selectrow_arrayref($query, undef, $old_name);
+        return 1 if !$old_row;
+        my $new_row = $dbh->selectrow_arrayref($query, undef, $new_name);
+        if ($new_row) {
+            if (($new_row->[1] || 0) > 0 || ($new_row->[2] || 0) > 0) {
+                output("Keeping the Bayes database of $new_name; that of $old_name is discarded")
+                    if ($debug);
+                return 1;
+            }
+            # an empty database of the new account's own gives way
+            delete_account_bayes($dbh, $new_id, $debug, $quiet);
+        }
+        output("Moving the Bayes database of $old_name to $new_name") if ($debug);
+        $dbh->do("UPDATE bayes_vars SET username = ? WHERE id = ?", undef, $new_name, $old_row->[0]);
+        1;
+    };
+    if (!$ok && $debug) {
+        my $why = $@;  chomp($why);
+        output("The Bayes database of $old_name was not moved: $why");
+    }
+}
+
+
+# Delete the Bayes databases of accounts that no longer exist.
+sub delete_orphan_account_bayes($$$) {
+    my($dbh, $debug, $quiet) = @_;
+    my @gone = ();
+
+    my $ok = eval {
+        local $dbh->{RaiseError} = 1;
+        local $dbh->{PrintError} = 0;
+        my $names = $dbh->selectcol_arrayref("SELECT username FROM bayes_vars " .
+                                             "WHERE username LIKE 'maia-user-%'");
+        my $sth = $dbh->prepare("SELECT id FROM maia_users WHERE id = ?");
+        foreach my $name (@$names) {
+            next if !defined($name) || $name !~ /^maia-user-([0-9]+)$/;
+            my $id = $1;
+            $sth->execute($id);
+            my ($found) = $sth->fetchrow_array();
+            $sth->finish;
+            push(@gone, $id) if !defined($found);
+        }
+        1;
+    };
+    if (!$ok) {
+        if ($debug) {
+            my $why = $@;  chomp($why);
+            output("The Bayes databases of deleted accounts were not looked for: $why");
+        }
+        return;
+    }
+    foreach my $id (@gone) {
+        delete_account_bayes($dbh, $id, $debug, $quiet);
+    }
+    output(sprintf("Removed the Bayes database%s of %d deleted account%s",
+                   (@gone == 1 ? "" : "s"), scalar(@gone), (@gone == 1 ? "" : "s")))
+        if (@gone && !$quiet);
 }
 
 

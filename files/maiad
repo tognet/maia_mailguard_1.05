@@ -289,6 +289,7 @@ BEGIN {
     'sa' => [qw(
       $helpers_home $dspam
       $sa_local_tests_only $sa_auto_whitelist $sa_timeout $sa_debug
+      $sa_per_user_bayes $sa_per_user_bayes_max_runs
     )],
     'platform' => [qw(
       $can_truncate $unicode_aware $eol $encryption_key
@@ -588,6 +589,8 @@ $sa_spam_level_char = '*';  # character to be used in X-Spam-Level bar;
 $sa_local_tests_only = 0;
 $sa_debug = 0;
 $sa_timeout = 30;           # timeout in seconds for a call to SpamAssassin
+$sa_per_user_bayes = 0;     # a Bayes database for each Maia account?
+$sa_per_user_bayes_max_runs = 3;  # most SpamAssassin runs for one message
 
 # MIME defanging is only activated when enabled and malware is allowed to pass
 # $defang_virus = undef;
@@ -2955,6 +2958,7 @@ BEGIN {
                    &maia_autocreate_users
                    &maia_store_mail
                    &maia_get_recipient_id
+                   &maia_get_own_account_id
                    &maia_set_mail_status
                    &maia_record_viruses
                    &maia_record_tests
@@ -4099,8 +4103,12 @@ sub maia_decode_subject($$) {
 }
 
 # Store e-mail in the database
-sub maia_store_mail($$$$$@) {
-    my($dbh, $msginfo, $oversized, $enable_stats_tracking, $system_default_user_is_local, @local_domain_tables) = @_;
+# $recip_objs, if defined, is a reference to a list of the message's
+# per-recipient objects: the item is then stored for those recipients only
+# and lists only their addresses. If undef, it is stored for all of them.
+sub maia_store_mail($$$$$$@) {
+    my($dbh, $msginfo, $recip_objs, $oversized, $enable_stats_tracking, $system_default_user_is_local, @local_domain_tables) = @_;
+    $recip_objs = $msginfo->per_recip_data  if !defined $recip_objs;
     my($insert, $select, $sth, $sth2, $sth3, @row, @row2, $contents);
     my $size = validate($msginfo->orig_header_size + 1 + $msginfo->orig_body_size, '^([0-9]+)$');
     my $sender = validate($msginfo->sender, '^(.*)$');
@@ -4124,7 +4132,7 @@ sub maia_store_mail($$$$$@) {
        }
        $contents = untaint($contents);
     }
-    my $recipients = validate(join(" ", @{$msginfo->recips}), '^(.*)$', 'si');
+    my $recipients = validate(join(" ", map { $_->recip_addr } @$recip_objs), '^(.*)$', 'si');
     my $dbtype = maia_get_database_type($dbh);
     my $htype = "";
     my $htext = "";
@@ -4202,7 +4210,7 @@ sub maia_store_mail($$$$$@) {
         }
 
         # create references for registered recipients of this mail item
-        for my $r (@{$msginfo->per_recip_data}) {
+        for my $r (@$recip_objs) {
 	        $recipient = validate($r->recip_addr, '^(.+\@.+)$', 'si');
             $user_id = maia_get_recipient_id($dbh, $recipient, $system_default_user_is_local, @local_domain_tables);
             if ($user_id > 0) {
@@ -4243,7 +4251,7 @@ sub maia_store_mail($$$$$@) {
 
             my($select, $insert, $update, $sth, $sth2, @row, @row2);
             my($recipient, $recipient_id);
-            for my $r (@{$msginfo->per_recip_data}) {
+            for my $r (@$recip_objs) {
 	            $recipient = validate($r->recip_addr, '^(.+\@.+)$', 'si');
                 $recipient_id = maia_get_recipient_id($dbh, $recipient, $system_default_user_is_local, @local_domain_tables);
                 if ($recipient_id > 0) {
@@ -4424,6 +4432,30 @@ sub maia_discard_if_requested($$$$$) {
             maia_delete_mail_recipient_reference($dbh, $mail_id, $user_id);
         }
     }
+}
+
+
+# returns the Maia user ID of the account a recipient e-mail address
+# belongs to in its own right, or 0 if the address is only covered by a
+# domain default (@domain) or the system default (@.) account, has no
+# account at all, or is not local. Same rules as maia_get_recipient_id,
+# without its two fall-backs.
+sub maia_get_own_account_id($$$@) {
+    my($dbh, $recipient, $system_default_user_is_local, @local_domain_tables) = @_;
+    my($user_id) = 0;
+    if (!$system_default_user_is_local || maia_recipient_is_local($dbh, $recipient, \@local_domain_tables)) {
+        my($user) = validate($recipient, '^(.+\@.+)$', 'si');
+        my($sth) = $dbh->prepare("SELECT maia_user_id FROM users WHERE email = ?")
+            or do_log(0, sprintf("Maia: [get_own_account_id] Couldn't prepare query: %s", $dbh->errstr));
+        $sth->execute($user)
+            or do_log(0, sprintf("Maia: [get_own_account_id] Couldn't execute query: %s", $dbh->errstr));
+        my(@row);
+        if (@row = $sth->fetchrow_array()) {
+            $user_id = $row[0];
+        }
+        $sth->finish;
+    }
+    return $user_id;
 }
 
 
@@ -6183,7 +6215,7 @@ BEGIN {
 # per-recipient data are kept in an array of n-tuples:
 #   (recipient-address, destiny, done, smtp-response-text, remote-mta, ...)
 sub new     # NOTE: this class is a list, not a hash
-  { my($class) = @_; bless [(undef) x 11], $class }
+  { my($class) = @_; bless [(undef) x 16], $class }
 
 # subs to set or access individual elements of a n-tuple by name
 sub recip_addr       # recipient envelope e-mail address
@@ -6208,6 +6240,18 @@ sub recip_blacklisted_sender  # recip considers this sender blacklisted
   { my($self)=shift; !@_ ? $$self[9] : ($$self[9]=shift) }
 sub recip_score_boost  # recip adds penalty spam points to the final score
   { my($self)=shift; !@_ ? $$self[10] : ($$self[10]=shift) }
+# spam check results for this recipient, as amavisd-new keeps them per
+# recipient since 2.7.0; the score_boost above is not included in spam_level
+sub spam_level       # score as returned by SpamAssassin
+  { my($self)=shift; !@_ ? $$self[11] : ($$self[11]=shift) }
+sub spam_status      # tests hit, as "tests=NAME=score,..."
+  { my($self)=shift; !@_ ? $$self[12] : ($$self[12]=shift) }
+sub spam_report      # SpamAssassin report
+  { my($self)=shift; !@_ ? $$self[13] : ($$self[13]=shift) }
+sub spam_autolearn   # SpamAssassin autolearn status
+  { my($self)=shift; !@_ ? $$self[14] : ($$self[14]=shift) }
+sub maia_mail_id     # maia_mail item holding this recipient's copy
+  { my($self)=shift; !@_ ? $$self[15] : ($$self[15]=shift) }
 
 sub recip_final_addr {  # return recip_addr_modified if set, else recip_addr
   my($self)=shift;
@@ -8474,6 +8518,7 @@ BEGIN {
                          maia_autocreate_users
                          maia_store_mail
                          maia_get_recipient_id
+                         maia_get_own_account_id
                          maia_set_mail_status
                          maia_record_viruses
                          maia_record_tests
@@ -8692,8 +8737,8 @@ sub after_chroot_init() {
                    ($_->recip_blacklisted_sender ||
                      ($kill_level=lookup(0,$_->recip_addr,
                                          @{ca('spam_kill_level_maps')}),
-                      defined $spam_level && defined $kill_level &&
-                      $spam_level + $_->recip_score_boost >= $kill_level) )
+                      defined $_->spam_level && defined $kill_level &&
+                      $_->spam_level + $_->recip_score_boost >= $kill_level) )
                  } @{$MSGINFO->per_recip_data}) },
     '1'=> sub { my($tag_level);
                 scalar(grep  # above tag level for any recipient?
@@ -8701,8 +8746,8 @@ sub after_chroot_init() {
                    ($_->recip_blacklisted_sender ||
                      ($tag_level=lookup(0,$_->recip_addr,
                                         @{ca('spam_tag_level_maps')}),
-                      defined $spam_level && defined $tag_level &&
-                      $spam_level + $_->recip_score_boost >= $tag_level) )
+                      defined $_->spam_level && defined $tag_level &&
+                      $_->spam_level + $_->recip_score_boost >= $tag_level) )
                  } @{$MSGINFO->per_recip_data}) },
     '2'=> sub { my($tag2_level);
                 scalar(grep  # above tag2 level for any recipient?
@@ -8710,8 +8755,8 @@ sub after_chroot_init() {
                    ($_->recip_blacklisted_sender ||
                      ($tag2_level=lookup(0,$_->recip_addr,
                                          @{ca('spam_tag2_level_maps')}),
-                     defined $spam_level && defined $tag2_level &&
-                     $spam_level + $_->recip_score_boost >= $tag2_level) )
+                     defined $_->spam_level && defined $tag2_level &&
+                     $_->spam_level + $_->recip_score_boost >= $tag2_level) )
                  } @{$MSGINFO->per_recip_data}) },
     # macros f, T, C, B will be defined for each notification as appropriate
     # (representing From:, To:, Cc:, and Bcc: respectively)
@@ -9608,6 +9653,7 @@ sub check_mail($$$$) {
     $msginfo->sender_source($sender_source);    # save it
 
     # spam check if necessary
+    my($spam_results,$spam_best);  # all results, and the highest-scoring
     if (!$oversized && $enable_spam_checking) {
        if (!$extra_code_antispam) {
          do_log(5, "no anti-spam code loaded, skipping spam_scan");
@@ -9624,8 +9670,57 @@ sub check_mail($$$$) {
            do_log(5, "sender white/blacklisted, skipping spam_scan");
          } else {
            $which_section = "spam_scan";
+           # With a Bayes database for each account: the account each
+           # recipient's address belongs to in its own right, or a note on
+           # why that recipient is scanned with the site-wide database
+           my($bayes_ids,$bayes_notes);
+           if (Amavis::SpamControl::per_user_bayes()) {
+             ($bayes_ids,$bayes_notes) = ([],[]);
+             for my $r (@{$msginfo->per_recip_data}) {
+               my($id,$note);
+               if ($r->recip_done) {
+                 $note = 'already dealt with';
+               } elsif ($r->recip_whitelisted_sender ||
+                        $r->recip_blacklisted_sender) {
+                 $note = 'sender listed';  # the score will not be used
+               } elsif (lookup(0,$r->recip_addr,
+                               @{ca('bypass_spam_checks_maps')})) {
+                 $note = 'spam checks off';
+               } else {
+                 $id = maia_get_own_account_id($dbh, $r->recip_addr,
+                         $system_default_user_is_local,
+                         $local_domains_ldap, \%local_domains,
+                         \@local_domains_acl, $local_domains_re);
+               }
+               push(@$bayes_ids,$id);  push(@$bayes_notes,$note);
+             }
+           }
+           $spam_results = Amavis::SpamControl::spam_scan(
+                             $conn, $msginfo, $av_status,
+                             $bayes_ids, $bayes_notes);
+           # each result goes to the recipients it applies to
+           my($per_recip_data) = $msginfo->per_recip_data;
+           for my $h (@$spam_results) {
+             for my $r (@$per_recip_data[split(/,/, $h->{recip_ind_list})]) {
+               $r->spam_level($h->{spam_level});
+               $r->spam_status($h->{spam_status});
+               $r->spam_report($h->{spam_report});
+               $r->spam_autolearn($h->{autolearn_status});
+             }
+           }
+           # message-wide values, for code that does not work recipient
+           # by recipient: those of the result with the highest score.
+           # With one result they equal every recipient's.
+           for my $h (@$spam_results) {
+             $spam_best = $h
+               if !defined $spam_best ||
+                  (defined $h->{spam_level} &&
+                   (!defined $spam_best->{spam_level} ||
+                    $h->{spam_level} > $spam_best->{spam_level}));
+           }
            ($spam_level, $spam_status, $spam_report, $autolearn_status) =
-             Amavis::SpamControl::spam_scan($conn, $msginfo, $av_status);
+             @{$spam_best}{qw(spam_level spam_status
+                              spam_report autolearn_status)};
            prolong_timer($which_section);
            snmp_count('OpsSpamCheck');
            $spam_presence_checked = 1;
@@ -9641,10 +9736,29 @@ sub check_mail($$$$) {
     }
 
     # write mail to maia_mail table
-    $mail_id = maia_store_mail($dbh, $msginfo, $oversized, $enable_stats_tracking,
-                               $system_default_user_is_local,
-    		               $local_domains_ldap, \%local_domains,
-                               \@local_domains_acl, $local_domains_re);
+    if (!defined $spam_results || @$spam_results < 2) {
+      $mail_id = maia_store_mail($dbh, $msginfo, undef, $oversized, $enable_stats_tracking,
+                                 $system_default_user_is_local,
+                                 $local_domains_ldap, \%local_domains,
+                                 \@local_domains_acl, $local_domains_re);
+      # the item each recipient's quarantine or cache entry refers to
+      $_->maia_mail_id($mail_id)  for @{$msginfo->per_recip_data};
+    } else {
+      # Recipients were scanned in groups, each with its own results, and
+      # an item holds one score: so there is an item for each group, with
+      # that group's recipients. $mail_id, for code that does not work
+      # recipient by recipient, is the item of the highest-scoring result.
+      for my $h (@$spam_results) {
+        my(@group) =
+          @{$msginfo->per_recip_data}[split(/,/, $h->{recip_ind_list})];
+        my($id) = maia_store_mail($dbh, $msginfo, \@group, $oversized, $enable_stats_tracking,
+                                  $system_default_user_is_local,
+                                  $local_domains_ldap, \%local_domains,
+                                  \@local_domains_acl, $local_domains_re);
+        $_->maia_mail_id($id)  for @group;
+        $mail_id = $id  if $h == $spam_best;
+      }
+    }
 
     # SECOND: now that we know what we got, decide what to do with it
 
@@ -9671,19 +9785,19 @@ sub check_mail($$$$) {
 	if ($maia_user_id > 0) {
 	    if ($enable_virus_checking && @virusname) {
 	        if ($enable_stats_tracking) {
-		    maia_record_viruses($dbh, $mail_id, @virusname);
+		    maia_record_viruses($dbh, $r->maia_mail_id, @virusname);
 		}
 		$mail_type = "V";
-		maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+		maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
 	    } elsif ($enable_banned_files_checking && @banned_filename) {
 	        if ($enable_stats_tracking) {
-	            maia_record_banned_files($dbh, $mail_id, @banned_filename);
+	            maia_record_banned_files($dbh, $r->maia_mail_id, @banned_filename);
 	        }
 	        $mail_type = "F";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
@@ -9721,7 +9835,7 @@ sub check_mail($$$$) {
           # an item which merely could not be scanned is always kept in
           # quarantine, whatever the recipient's discard setting is
           if ($maia_user_id > 0 && !$unscannable) {
-	      maia_discard_if_requested($dbh, $mail_id, $maia_user_id, 
+	      maia_discard_if_requested($dbh, $r->maia_mail_id, $maia_user_id, 
                                         $r->recip_addr, $mail_type);
           }
         }
@@ -9739,6 +9853,9 @@ sub check_mail($$$$) {
       my($final_destiny) = c('final_spam_destiny');
       for my $r (@{$msginfo->per_recip_data}) {
         next  if $r->recip_done;  # already dealt with
+        # this recipient's own spam check results
+        my($spam_level, $spam_status, $autolearn_status) =
+          ($r->spam_level, $r->spam_status, $r->spam_autolearn);
 
         $maia_user_id = maia_get_recipient_id($dbh, $r->recip_addr,
 	                                      $system_default_user_is_local,
@@ -9749,7 +9866,7 @@ sub check_mail($$$$) {
 	    # Sender is whitelisted
 	    if ($r->recip_whitelisted_sender) {
 	        $mail_type = "W";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
@@ -9771,17 +9888,17 @@ sub check_mail($$$$) {
         if ($maia_user_id > 0) {
 	    if ($r->recip_blacklisted_sender) {
 	        $mail_type = "L";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
 	    } else {
 	        if ($enable_stats_tracking) {
-	            maia_record_tests($dbh, $mail_id, $spam_status, 
+	            maia_record_tests($dbh, $r->maia_mail_id, $spam_status, 
                                       $spam_level, $autolearn_status);
 		}
 	        $mail_type = "S";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 	                             $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
@@ -9809,7 +9926,7 @@ sub check_mail($$$$) {
                             ) . ", id=$am_id");
           $r->recip_done(1);
           if ($maia_user_id > 0) {
-	      maia_discard_if_requested($dbh, $mail_id, $maia_user_id, 
+	      maia_discard_if_requested($dbh, $r->maia_mail_id, $maia_user_id, 
                                         $r->recip_addr, $mail_type);
           }
         }
@@ -9845,7 +9962,7 @@ sub check_mail($$$$) {
                                                 $local_domains_re);
           if ($maia_user_id > 0) {
 	      $mail_type = "B";
-	      maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	      maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                    $enable_stats_tracking,
                                    $enable_false_negative_management,
                                    $enable_spamtraps, $mail_type);
@@ -9864,7 +9981,7 @@ sub check_mail($$$$) {
                       ) . ", id=$am_id - $reason");
             $r->recip_done(1);
             if ($maia_user_id > 0) {
-                maia_discard_if_requested($dbh, $mail_id, $maia_user_id, 
+                maia_discard_if_requested($dbh, $r->maia_mail_id, $maia_user_id, 
                                           $r->recip_addr, $mail_type);
             }
             $any_badh++;
@@ -9934,6 +10051,9 @@ sub check_mail($$$$) {
         # any recipient not marked as 'done' will receive the mail as 'H'am
         for my $r (@{$msginfo->per_recip_data}) {
             next if $r->recip_done;
+            # this recipient's own spam check results
+            my($spam_level, $spam_status, $autolearn_status) =
+              ($r->spam_level, $r->spam_status, $r->spam_autolearn);
             $maia_user_id = maia_get_recipient_id($dbh, $r->recip_addr,
                                                   $system_default_user_is_local,
                                                   $local_domains_ldap, 
@@ -9943,7 +10063,7 @@ sub check_mail($$$$) {
             if ($maia_user_id > 0) {
 
                 if ($enable_stats_tracking) {
-                    maia_record_tests($dbh, $mail_id, $spam_status, 
+                    maia_record_tests($dbh, $r->maia_mail_id, $spam_status, 
                                       $spam_level, $autolearn_status);
                 }
 
@@ -9953,7 +10073,7 @@ sub check_mail($$$$) {
 	            defined $spam_level && $spam_level >=
                     lookup(0,$r->recip_addr, @{ca('spam_tag2_level_maps')}) &&
                     $spam_level < lookup(0,$r->recip_addr, @{ca('spam_kill_level_maps')})) {
- 	            maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+ 	            maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                          $enable_stats_tracking,
                                          $enable_false_negative_management,
                                          $enable_spamtraps, "P");
@@ -9965,12 +10085,12 @@ sub check_mail($$$$) {
 
                         # User has requested that no ham be cached for him
                         do_log(3, sprintf("Maia: [check_mail] Not caching ham at the request of user %ld", $maia_user_id));
-                        maia_delete_mail_recipient_reference($dbh, $mail_id,
+                        maia_delete_mail_recipient_reference($dbh, $r->maia_mail_id,
                                                              $maia_user_id);
 
                     } else {
 
-                        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+                        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                              $enable_stats_tracking,
 		                             $enable_false_negative_management,
                                              $enable_spamtraps, "H");
@@ -10133,7 +10253,8 @@ sub check_mail($$$$) {
         else { do_log(1, "NOTICE: $msg, mail intentionally dropped") }
         $msginfo->dsn_sent(2);  # pretend the message was bounced
       } elsif (defined $spam_level &&
-               !grep { $spam_level + $_->recip_score_boost <
+               !grep { !defined $_->spam_level ||
+                       $_->spam_level + $_->recip_score_boost <
                        lookup(0,$_->recip_addr,
                               @{ca('spam_dsn_cutoff_level_maps')}) }
                      @{$msginfo->per_recip_data} ) {
@@ -10221,6 +10342,7 @@ sub check_mail($$$$) {
         # that a per-recipient expansion semantics is expected
         $mybuiltins{'.'}++;
         my($recip) = $r->recip_addr;
+        my($spam_level)  = $r->spam_level;  # this recipient's own score
         my($smtp_resp)   = $r->recip_smtp_response;
         my($qrecip_addr) = scalar(qquote_rfc2821_local($recip));
         $mybuiltins{'D'} = $mybuiltins{'O'} = $mybuiltins{'N'} = undef;
@@ -10274,6 +10396,12 @@ sub check_mail($$$$) {
     section_time('update_snmp');
 
   };  # end eval
+  # every mail item stored for this message (an undefined id is passed
+  # on once, as before; both routines below ignore it)
+  my(%seen_mail_id);
+  my(@mail_ids) = grep { !$seen_mail_id{defined $_ ? $_ : ''}++ }
+                       ($mail_id, map { $_->maia_mail_id }
+                                      @{$msginfo->per_recip_data});
   if ($@ ne '') {
     chomp($@);
     my($timed_out) = $@ =~ /\btimed out\z/ ? 1 : 0;
@@ -10289,9 +10417,9 @@ sub check_mail($$$$) {
       next  if $r->recip_done;
       $r->recip_smtp_response($smtp_resp); $r->recip_done(1);
     }
-    maia_delete_mail($dbh, $mail_id);
+    maia_delete_mail($dbh, $_)  for @mail_ids;
   } else {
-    maia_cleanup($dbh, $mail_id);
+    maia_cleanup($dbh, $_)  for @mail_ids;
   }
   maia_disconnect($dbh);
   # evidence is preserved in case of trouble only if that is allowed
@@ -10418,6 +10546,10 @@ sub add_forwarding_header_edits_per_recip($$$$$$$$$$$) {
   my($first) = 1; my($cluster_key); my($cluster_full_spam_status);
   for my $r (@per_recip_data) {
     my($recip) = $r->recip_addr;
+    # this recipient's own spam check results; recipients whose results
+    # differ get different X-Spam-Status and so fall in different clusters
+    my($spam_level, $spam_status, $spam_report) =
+      ($r->spam_level, $r->spam_status, $r->spam_report);
     my($is_local,$blacklisted,$whitelisted,$boost,$tag_level,$tag2_level,
        $do_tag_virus_checked,$do_tag_virus,$do_tag_banned,$do_tag_badh,
        $do_tag,$do_tag2,$do_subj,$do_subj_u,$subject_tag,$subject_tag2);
@@ -14345,6 +14477,176 @@ use subs @EXPORT_OK;
 
 use vars qw($spamassassin_obj);
 
+# A Bayes database for each Maia account ($sa_per_user_bayes), after
+# amavisd-new's per-recipient SpamAssassin usernames (@sa_username_maps,
+# since 2.7.0): SpamAssassin is told which user it works for before each
+# run, and its SQL Bayes store keeps a database for each user name.
+#   $per_user_bayes    true if in use
+#   $bayes_site_user   user name of the site-wide Bayes database
+#   $sa_loaded_user    user name SpamAssassin was last switched to
+use vars qw($per_user_bayes $bayes_site_user $sa_loaded_user
+            $sa_user_dir $sa_userstate_dir);
+
+# is a Bayes database for each account in use?
+sub per_user_bayes() { $per_user_bayes }
+
+# the Bayes user name of a Maia account
+sub bayes_user_name($) { 'maia-user-' . $_[0] }
+
+# Checks that a Bayes database for each account can be used with this
+# SpamAssassin configuration, and prepares for it. Returns undef if it can,
+# or else the reason why not. Called at startup, before the main fork.
+sub per_user_bayes_setup() {
+  my($conf) = $spamassassin_obj->{conf};
+  return "this version of SpamAssassin cannot change users"
+    if !$spamassassin_obj->can('signal_user_changed');
+  return "Bayes is turned off in SpamAssassin (use_bayes)"
+    if !$conf->{use_bayes};
+  return "the Bayes database is not kept in SQL (bayes_store_module)"
+    if $conf->{bayes_store_module} !~
+         /^Mail::SpamAssassin::BayesStore::(?:SQL|MySQL|PgSQL)\z/;
+  # sender reputation kept in SQL is stored by user name as well, and
+  # would be split up by user unless it has one fixed name of its own
+  for my $t (['use_txrep',            'txrep_factory',            'TxRep'],
+             ['use_auto_welcomelist', 'auto_welcomelist_factory', 'AWL'],
+             ['use_auto_whitelist',   'auto_whitelist_factory',   'AWL']) {
+    my($use,$factory,$name) = @$t;
+    return "sender reputation ($name) is kept in SQL and ".
+           "user_awl_sql_override_username is not set"
+      if $conf->{$use} && $conf->{$factory} =~ /SQL/i &&
+         (!defined $conf->{user_awl_sql_override_username} ||
+          $conf->{user_awl_sql_override_username} eq '');
+  }
+  # the name the site-wide database is stored under now, found the way
+  # SpamAssassin's SQL Bayes store finds it
+  my($site) = $conf->{bayes_sql_override_username};
+  $site = $spamassassin_obj->{username}  if !defined $site || $site eq '';
+  $site = 'GLOBALBAYES'                  if !defined $site || $site eq '';
+  return "the site-wide Bayes user name \"$site\" has the form of an ".
+         "account's name"  if $site =~ /^maia-user-\d+\z/;
+  $bayes_site_user = $site;
+  # bayes_sql_override_username would keep every run on the site-wide
+  # database; from here on the user name is given before each run instead
+  $conf->{bayes_sql_override_username} = '';
+  $sa_user_dir = $spamassassin_obj->{user_dir};
+  $sa_userstate_dir = $spamassassin_obj->{userstate_dir};
+  $sa_loaded_user = undef;
+  undef;
+}
+
+# Tells SpamAssassin which user it works for, unless it is that user
+# already. $sa_loaded_user is left undefined if the change does not
+# complete, so that the next call changes the user again.
+sub set_sa_user($) {
+  my($name) = @_;
+  return  if defined $sa_loaded_user && $sa_loaded_user eq $name;
+  $sa_loaded_user = undef;
+  # close the database of the user so far, which asking bayes_usable
+  # leaves open and SpamAssassin would otherwise drop without closing
+  $spamassassin_obj->{bayes_scanner}->force_close(1)
+    if $spamassassin_obj->{bayes_scanner};
+  $spamassassin_obj->signal_user_changed({
+    username => $name,
+    user_dir => $sa_user_dir, userstate_dir => $sa_userstate_dir });
+  $sa_loaded_user = $name;
+  do_log(5,"spam_scan: SpamAssassin user is now $name");
+}
+
+# Has this user a Bayes database SpamAssassin would use, that is one with
+# at least bayes_min_spam_num spam and bayes_min_ham_num ham learned?
+# Asking does not create a database.
+sub bayes_usable($) {
+  my($name) = @_;
+  set_sa_user($name);
+  my($bayes) = $spamassassin_obj->{bayes_scanner};
+  $bayes && $bayes->is_scan_available ? 1 : 0;
+}
+
+# Teaches the Bayes database of the user SpamAssassin works for now that
+# a message is spam, or ham. SpamAssassin's Bayes plugin is called by
+# itself: learning through Mail::SpamAssassin::learn would also have
+# every other plugin learn the message once more, and sender reputation
+# (TxRep) moves a sender's standing each time it is told to learn.
+# Returns true if the message was learned.
+sub bayes_learn($$) {
+  my($mail_obj,$isspam) = @_;
+  for my $plugin (@{$spamassassin_obj->{plugins}->{plugins}}) {
+    next  if ref($plugin) ne 'Mail::SpamAssassin::Plugin::Bayes';
+    return $plugin->learn_message({ isspam => $isspam ? 1 : 0,
+                                    msg => $mail_obj, id => undef });
+  }
+  undef;
+}
+
+# Decides which recipients are scanned together. $account_ids and $notes
+# are references to lists parallel to per_recip_data: the id of the Maia
+# account a recipient's address belongs to in its own right, if that
+# recipient may be scanned with a database of its own, and otherwise a
+# note saying why not. Returns a list of runs, each a hash:
+#   inds   indices into per_recip_data of the recipients it is for
+#   user   Bayes user name to scan as
+#   own    true if that is an account's own database, false if site-wide
+#   notes  for a site-wide run, why each recipient is in it
+#   also   Bayes user names that learn as well what SpamAssassin learns
+#          by itself in this run (autolearn), so that it reaches both an
+#          account's own database and the site-wide one: the site-wide
+#          name for an account's run; for a site-wide run the accounts
+#          among its recipients, $sa_per_user_bayes_max_runs at most
+# An account's own database is used only if SpamAssassin would use it.
+# If more than $sa_per_user_bayes_max_runs runs would be needed, there is
+# one site-wide run for everyone.
+sub bayes_runs($$$) {
+  my($msginfo,$account_ids,$notes) = @_;
+  local($1);
+  my($last) = $#{$msginfo->per_recip_data};
+  my($max) = $sa_per_user_bayes_max_runs >= 1
+               ? int($sa_per_user_bayes_max_runs) : 1;
+  my(@note) = map { defined $notes && defined $notes->[$_]
+                      ? $notes->[$_] : 'no account of its own' } 0..$last;
+  my(%usable,%own,@order,@site,@account);
+  for my $i (0..$last) {
+    my($id) = defined $account_ids ? $account_ids->[$i] : undef;
+    if (!defined $id || $id !~ /^([1-9][0-9]*)\z/) {
+      push(@site,$i);
+      next;
+    }
+    my($name) = bayes_user_name($1);
+    $account[$i] = $name;
+    if (@order > $max) {  # too many runs already, no need to ask further
+      push(@site,$i);
+      next;
+    }
+    $usable{$name} = bayes_usable($name)  if !exists $usable{$name};
+    if (!$usable{$name}) {
+      $note[$i] = 'not enough learned yet';
+      push(@site,$i);
+    } else {
+      push(@order,$name)  if !$own{$name};
+      push(@{$own{$name}}, $i);
+    }
+  }
+  if (@order + (@site ? 1 : 0) > $max) {
+    for my $name (@order)
+      { $note[$_] = "more than $max runs needed"  for @{$own{$name}} }
+    @order = ();  @site = (0..$last);
+  }
+  # The site-wide run comes first. After an account's run the site-wide
+  # database has learned the message already, and SpamAssassin would then
+  # not learn it by itself in the site-wide run, nor would that run's
+  # accounts learn it.
+  my(@runs);
+  if (@site) {
+    my(%seen);
+    my(@also) = grep { defined $_ && !$seen{$_}++ } @account[@site];
+    $#also = $max-1  if @also > $max;
+    push(@runs, { inds => \@site, user => $bayes_site_user, own => 0,
+                  notes => [@note[@site]], also => \@also });
+  }
+  push(@runs, map { +{ inds => $own{$_}, user => $_, own => 1,
+                       also => [$bayes_site_user] } } @order);
+  @runs;
+}
+
 # called at startup, before the main fork
 sub init() {
   do_log(1, "SpamControl: initializing Mail::SpamAssassin");
@@ -14374,6 +14676,18 @@ sub init() {
   $spamassassin_obj->compile_now;     # ensure all modules etc. are preloaded
   alarm(0);              # seems like SA forgets to clear alarm in some cases
   umask($saved_umask);   # restore our umask, SA clobbered it
+  $per_user_bayes = 0;
+  if ($sa_per_user_bayes) {
+    my($why_not) = per_user_bayes_setup();
+    if (defined $why_not) {
+      do_log(-1, "SpamControl: \$sa_per_user_bayes is set, but a Bayes ".
+                 "database for each account is NOT in use: $why_not");
+    } else {
+      $per_user_bayes = 1;
+      do_log(1, "SpamControl: a Bayes database for each account is in use; ".
+                "the site-wide one is \"$bayes_site_user\"");
+    }
+  }
   do_log(1, "SpamControl: done");
 }
 
@@ -14561,14 +14875,24 @@ sub white_black_list($$$$$$) {
   ($any_w+$any_b, $all);
 }
 
-# - returns true if spam detected,
-# - returns 0 if no spam found,
-# - throws exception (die) in case of errors,
-#   or just returns undef if it did not complete its jobs
+# - returns a reference to a list of results, as amavisd-new does since
+#   2.7.0; each result is a hash: recip_ind_list (comma-separated indices
+#   into per_recip_data of the recipients it applies to), spam_level,
+#   spam_status, spam_report and autolearn_status. The values are undef
+#   if SpamAssassin was not called (a message over sa_mail_body_size_limit)
+#   or timed out.
+#   There is one result, applying to every recipient, unless a Bayes
+#   database for each account is in use ($sa_per_user_bayes). Then
+#   $account_ids and $notes say which recipients may be scanned with a
+#   database of their own (see bayes_runs), SpamAssassin runs once for each
+#   group of recipients that share a database, and there is a result for
+#   each run, which also has bayes_user, the Bayes user name it ran as.
+# - throws exception (die) in case of errors
 #
-sub spam_scan($$$) {
-  my($conn,$msginfo,$av_status) = @_;
+sub spam_scan($$$;$$) {
+  my($conn,$msginfo,$av_status,$account_ids,$notes) = @_;
   my($spam_level, $spam_status, $spam_report, $autolearn_status);
+  my(@results);
   my(@lines);
   my($hdr_edits) = $msginfo->header_edits;
   if (!$hdr_edits) {
@@ -14645,68 +14969,115 @@ sub spam_scan($$$) {
     while (<$fh>) { push(@lines,$_); $body_lines++ }       # body
     section_time('SA msg read');
 
-    my($sa_required, $sa_tests);
-    my($saved_umask) = umask;
-    my($remaining_time) = alarm(0);  # check how much time is left
-    eval {
-      # NOTE ON TIMEOUTS: SpamAssassin may use timer for its own purpose,
-      # disabling it before returning. It seems it only uses timer when
-      # external tests are enabled, so in order for our timeout to be
-      # useful, $sa_local_tests_only needs to be true (e.g. 1).
-      local $SIG{ALRM} = sub {
-        my($s) = Carp::longmess("SA TIMED OUT, backtrace:");
-        # crop at some rather arbitrary limit
-        if (length($s) > 900) { $s = substr($s,0,900-3) . "..." }
-        do_log(-1,$s);
+    # which recipients are scanned together, and with whose Bayes database
+    my($all_inds) = [0 .. $#{$msginfo->per_recip_data}];
+    my(@runs) = !$per_user_bayes ? ({ inds => $all_inds })
+                                 : bayes_runs($msginfo,$account_ids,$notes);
+    for my $run (@runs) {
+      ($spam_level, $spam_status, $spam_report, $autolearn_status) = ();
+      my($sa_required, $sa_tests);
+      my($saved_umask) = umask;
+      my($remaining_time) = alarm(0);  # check how much time is left
+      eval {
+        # NOTE ON TIMEOUTS: SpamAssassin may use timer for its own purpose,
+        # disabling it before returning. It seems it only uses timer when
+        # external tests are enabled, so in order for our timeout to be
+        # useful, $sa_local_tests_only needs to be true (e.g. 1).
+        local $SIG{ALRM} = sub {
+          my($s) = Carp::longmess("SA TIMED OUT, backtrace:");
+          # crop at some rather arbitrary limit
+          if (length($s) > 900) { $s = substr($s,0,900-3) . "..." }
+          do_log(-1,$s);
+        };
+        # prepared to wait no more than n seconds
+        alarm($sa_timeout)  if $sa_timeout > 0;
+        # the user is given before every run, so that a run that did not
+        # complete cannot leave a later one on somebody else's database
+        set_sa_user($run->{user})  if defined $run->{user};
+        my($mail_obj); my($sa_version) = Mail::SpamAssassin::Version();
+        do_log(5,"calling SA parse, SA version $sa_version");
+        # *** note that $sa_version could be 3.0.1, which is not really numeric!
+        if ($sa_version >= 3) {
+          $mail_obj = $spamassassin_obj->parse(\@lines);
+        } else {  # 2.63 or earlier
+          $mail_obj = Mail::SpamAssassin::NoMailAudit->new(data => \@lines,
+                                                           add_From_line => 0);
+        }
+        section_time('SA parse');
+        do_log(4,"CALLING SA check");
+        my($per_msg_status);
+        { local($1,$2,$3,$4,$5,$6);  # avoid Perl 5.8.0 bug, $1 gets tainted
+          $per_msg_status = $spamassassin_obj->check($mail_obj);
+        }
+        my($rem_t) = alarm(0);
+        do_log(4,"RETURNED FROM SA check, time left: $rem_t s");
+
+        { local($1,$2,$3,$4);  # avoid Perl 5.8.0..5.8.3...? taint bug
+          $spam_level  = $per_msg_status->get_hits;
+          $sa_required = $per_msg_status->get_required_hits; # not used
+          $sa_tests    = $per_msg_status->get_tag('TESTSSCORES',',');
+          $spam_report = $per_msg_status->get_report;  # taints $1 and $2 !
+
+          # 'ham', 'spam', 'no', 'disabled', 'failed', 'unavailable'
+          $autolearn_status = $per_msg_status->get_autolearn_status;
+
+        # example of how to gather aditional information from SA:
+        # my($trusted) = $per_msg_status->_get_tag('RELAYSTRUSTED');
+        # $hdr_edits->append_header('X-TESTING',$trusted);
+
+        #Experimental, unfinished:
+        # $per_msg_status->rewrite_mail;
+        # my($entity) = nomailaudit_to_mime_entity($mail_obj);
+
+          $per_msg_status->finish();
+        }
+        # With a Bayes database for each account, what SpamAssassin has
+        # just learned by itself goes into the other database(s) too
+        # (the status is 'spam' or 'ham', which newer versions of
+        # SpamAssassin follow with ' autolearn_force=...')
+        if ($per_user_bayes && $run->{also} && @{$run->{also}} &&
+            $autolearn_status =~ /^(spam|ham)\b/) {
+          my($learned_as) = $1;
+          alarm($sa_timeout)  if $sa_timeout > 0;
+          my(@learned);
+          for my $name (@{$run->{also}}) {
+            set_sa_user($name);
+            push(@learned,$name)
+              if bayes_learn($mail_obj, $learned_as eq 'spam');
+          }
+          alarm(0);
+          do_log(2, sprintf("spam_scan: autolearn=%s by %s, also learned by %s",
+                            $learned_as, $run->{user},
+                            !@learned ? 'nobody' : join(', ',@learned)));
+          section_time('SA learn');
+        }
       };
-      # prepared to wait no more than n seconds
-      alarm($sa_timeout)  if $sa_timeout > 0;
-      my($mail_obj); my($sa_version) = Mail::SpamAssassin::Version();
-      do_log(5,"calling SA parse, SA version $sa_version");
-      # *** note that $sa_version could be 3.0.1, which is not really numeric!
-      if ($sa_version >= 3) {
-        $mail_obj = $spamassassin_obj->parse(\@lines);
-      } else {  # 2.63 or earlier
-        $mail_obj = Mail::SpamAssassin::NoMailAudit->new(data => \@lines,
-                                                         add_From_line => 0);
+      section_time('SA check');
+      umask($saved_umask);  # SA changes umask to 0077
+      prolong_timer('spam_scan_SA', $remaining_time); # restart the timer
+      if ($@ ne '') {  # SA timed out?
+        chomp($@);
+        die "$@\n"  if $@ ne "timed out";
       }
-      section_time('SA parse');
-      do_log(4,"CALLING SA check");
-      my($per_msg_status);
-      { local($1,$2,$3,$4,$5,$6);  # avoid Perl 5.8.0 bug, $1 gets tainted
-        $per_msg_status = $spamassassin_obj->check($mail_obj);
+      $sa_tests =~ s/,\s*/,/g;  $spam_status = "tests=".$sa_tests;
+      push(@results, {
+        recip_ind_list => join(',', @{$run->{inds}}),
+        bayes_user => $run->{user},
+        spam_level => $spam_level, spam_status => $spam_status,
+        spam_report => $spam_report, autolearn_status => $autolearn_status });
+      if ($per_user_bayes) {
+        my(@addr) = map { qquote_rfc2821_local($_->recip_addr) }
+                        @{$msginfo->per_recip_data}[@{$run->{inds}}];
+        do_log(1, sprintf("spam_scan: %s for %s, hits=%s",
+          $run->{own} ? "Bayes of $run->{user}" : "site-wide Bayes",
+          join(', ', $run->{own} ? @addr
+                       : map { "$addr[$_] ($run->{notes}[$_])" } 0..$#addr),
+          defined $spam_level ? $spam_level : 'x'));
       }
-      my($rem_t) = alarm(0);
-      do_log(4,"RETURNED FROM SA check, time left: $rem_t s");
-
-      { local($1,$2,$3,$4);  # avoid Perl 5.8.0..5.8.3...? taint bug
-        $spam_level  = $per_msg_status->get_hits;
-        $sa_required = $per_msg_status->get_required_hits; # not used
-        $sa_tests    = $per_msg_status->get_tag('TESTSSCORES',',');
-        $spam_report = $per_msg_status->get_report;  # taints $1 and $2 !
-
-        # 'ham', 'spam', 'no', 'disabled', 'failed', 'unavailable'
-        $autolearn_status = $per_msg_status->get_autolearn_status;
-
-      # example of how to gather aditional information from SA:
-      # my($trusted) = $per_msg_status->_get_tag('RELAYSTRUSTED');
-      # $hdr_edits->append_header('X-TESTING',$trusted);
-
-      #Experimental, unfinished:
-      # $per_msg_status->rewrite_mail;
-      # my($entity) = nomailaudit_to_mime_entity($mail_obj);
-
-        $per_msg_status->finish();
-      }
-    };
-    section_time('SA check');
-    umask($saved_umask);  # SA changes umask to 0077
-    prolong_timer('spam_scan_SA', $remaining_time); # restart the timer
-    if ($@ ne '') {  # SA timed out?
-      chomp($@);
-      die "$@\n"  if $@ ne "timed out";
     }
-    $sa_tests =~ s/,\s*/,/g;  $spam_status = "tests=".$sa_tests;
+    # DSPAM below goes by the first run
+    ($spam_level, $spam_status, $spam_report, $autolearn_status) =
+      @{$results[0]}{qw(spam_level spam_status spam_report autolearn_status)};
 
     if ($dspam ne '' && defined $spam_level) {  # DSPAM auto-learn
       my($eat,@options);
@@ -14736,8 +15107,14 @@ sub spam_scan($$$) {
       { do_log(2,"DSPAM: different opinions: $dspam_result, $spam_level") }
     unlink($dspam_fname) or die "Can't delete file $dspam_fname: $!";
   }
-  do_log(3,"spam_scan: hits=$spam_level $spam_status autolearn=$autolearn_status");
-  ($spam_level, $spam_status, $spam_report, $autolearn_status);
+  # SpamAssassin was not called: one result without values, for everyone
+  push(@results, {
+    recip_ind_list => join(',', 0 .. $#{$msginfo->per_recip_data}),
+    spam_level => undef, spam_status => $spam_status, spam_report => undef,
+    autolearn_status => undef })  if !@results;
+  do_log(3,"spam_scan: hits=$_->{spam_level} $_->{spam_status} ".
+           "autolearn=$_->{autolearn_status}")  for @results;
+  \@results;
 }
 
 #sub nomailaudit_to_mime_entity($) {

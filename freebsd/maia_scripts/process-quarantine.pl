@@ -49,6 +49,7 @@ use Mail::SpamAssassin 3.003000; # SA 3.3.0 or newer
 require Mail::SpamAssassin::Message;
 Mail::SpamAssassin::Message->import();
 use Mail::SpamAssassin::PerMsgLearner;
+use Mail::SpamAssassin::PerMsgStatus;
 use Mail::SpamAssassin::Reporter;
 
 # config file variables from /usr/local/etc/maia-mailguard/maia.conf
@@ -56,7 +57,7 @@ use vars qw( $key_file $default_max_size $pq_log_level $log_dir
              $learning_options $report_options $pid_dir
              $autolearn_ham_threshold $autolearn_spam_threshold
              $default_workers $dsn $username $password
-             $autoreport_spam_threshold );
+             $autoreport_spam_threshold $sa_per_user_bayes );
 
 # constants
 use constant NWORKERS => 10;
@@ -113,14 +114,16 @@ sub do_report($$$$$);
 sub dump_settings();
 sub dump_warnings($);
 sub fatal($$);
-sub final_summary($$$$$$$$$);
+sub final_summary($$$$$$$$$$);
 sub get_encryption_key($$);
 sub get_log_level_name($);
 sub get_log_level_number($$);
+sub learn_for_account($$$$$$);
 sub load_config_file($);
 sub lock_script();
 sub master_shutdown();
 sub output($$$$);
+sub per_user_bayes_setup();
 sub prepare_message($$$);
 sub process_command_line_input();
 sub process_mail($);
@@ -128,6 +131,7 @@ sub rate_summary($$$);
 sub recalc_stats($$);
 sub resync_bayes($$);
 sub section_time($$$);
+sub set_bayes_user($$$);
 sub start_logging();
 sub stop_logging();
 sub text_is_encrypted($$);
@@ -162,6 +166,7 @@ $report_options = 0 if !defined($report_options);
 $autolearn_ham_threshold = undef if !defined($autolearn_ham_threshold);
 $autolearn_spam_threshold = undef if !defined($autolearn_spam_threshold);
 $autoreport_spam_threshold = undef if !defined($autoreport_spam_threshold);
+$sa_per_user_bayes = 0 if !defined($sa_per_user_bayes);
 my @warnings = ();
 my $log_level = (defined($pq_log_level) ? get_log_level_number(\@warnings, $pq_log_level) : LOG_INFO);
 $pid_dir = '/var/run/maia' if !defined($pid_dir);
@@ -182,6 +187,11 @@ my $key = get_encryption_key(0, $key_file);
 my $dry_run = 0;
 my $pid_file = "$pid_dir/process-quarantine.pid";
 my $pid = 0;
+
+# A Bayes database for each Maia account ($sa_per_user_bayes): set up by
+# per_user_bayes_setup() before the workers start.
+my $per_user_bayes = 0;     # true if in use
+my $bayes_site_user;        # user name of the site-wide Bayes database
 
 my $log_file;
 if ($log_dir eq '/dev/null') { # no logging
@@ -219,6 +229,19 @@ $pid = lock_script();
 
 # Display/log a summary of the settings we're actually using.
 dump_settings() if ($log_level >= LOG_INFO);
+
+# A Bayes database for each account, if asked for and possible
+if ($sa_per_user_bayes && $learn) {
+   my $why_not = per_user_bayes_setup();
+   if (defined $why_not) {
+      output(LOG_WARN, $wid, $prefix, "\$sa_per_user_bayes is set, but a Bayes database " .
+                                     "for each account is NOT in use: $why_not");
+   } else {
+      $per_user_bayes = 1;
+      output(LOG_INFO, $wid, $prefix, "A Bayes database for each account is in use; " .
+                                     "the site-wide one is \"$bayes_site_user\"");
+   }
+}
 
 # Initialize the master timer
 my $timer = [ ];
@@ -270,20 +293,23 @@ if ($emails_to_process > 0) {
    my $total_reported_spam = 0;
    my $total_skipped = 0;
    my $total_time_spent = 0;
+   my $total_learned_own = 0;
 	
    ($emails_processed,
     $total_learned_ham,
     $total_learned_spam,
     $total_reported_spam,
     $total_skipped,
-    $total_time_spent) = worker_summary($wid, $timer, \@thread_results);	
+    $total_time_spent,
+    $total_learned_own) = worker_summary($wid, $timer, \@thread_results);	
 	
    # All workers have finished and returned by this point
    section_time($wid, $timer, "all-workers-returned");
 
    final_summary($wid, $timer, $emails_processed, $emails_to_process,
                  $total_learned_ham, $total_learned_spam,
-                 $total_reported_spam, $total_skipped, $total_time_spent);
+                 $total_reported_spam, $total_skipped, $total_time_spent,
+                 $total_learned_own);
 
 } else {
    output(LOG_INFO, $wid, $prefix, "Nothing to do");
@@ -620,6 +646,7 @@ sub dump_settings() {
 	       output(LOG_DEBUG, 0, $prefix, sprintf("report to DCC = %s", ($no_dcc ? 'No' : 'Yes')));
 	       output(LOG_DEBUG, 0, $prefix, sprintf("report to SpamCop = %s", ($no_spamcop ? 'No' : 'Yes')));
 	   }
+	   output(LOG_DEBUG, 0, $prefix, sprintf("per-user Bayes = %s", ($sa_per_user_bayes ? 'Yes' : 'No')));
 	   output(LOG_DEBUG, 0, $prefix, sprintf("spam-only = %s", ($spamonly ? 'Yes' : 'No')));
 	   output(LOG_DEBUG, 0, $prefix, sprintf("ham-only = %s", ($hamonly ? 'Yes' : 'No')));
 	   output(LOG_DEBUG, 0, $prefix, sprintf("dry-run = %s", ($dry_run ? 'Yes' : 'No')));
@@ -735,6 +762,20 @@ EOQ
 	   or fatal($wid, "Execute failed: " . $dbh->errstr);
 	section_time($wid, $timer, 'assemble-queues-db-execute');
 
+	# With a Bayes database for each account: which accounts are the
+	# default ones (@domain, @.), whose recipients stay site-wide
+	my %default_account = ();
+	if ($per_user_bayes) {
+		my $dsth = $dbh->prepare("SELECT id FROM maia_users WHERE user_name LIKE '\@%'")
+		   or fatal($wid, "Prepare failed: " . $dbh->errstr);
+		$dsth->execute()
+		   or fatal($wid, "Execute failed: " . $dbh->errstr);
+		while (my @row = $dsth->fetchrow_array()) {
+			$default_account{$row[0]} = 1;
+		}
+		$dsth->finish;
+	}
+
 	# Assign mail items to workers in an alternating sequence to
 	# distribute the load as evenly as possible. Every row of one mail
 	# item (one per recipient) goes to the same worker. Workers learn at
@@ -764,6 +805,11 @@ EOQ
 			         size => $size,                  # maia_mail.size
 			         score => $score,                # maia_mail.score
 			         autolearn => $autolearn_status, # maia_mail.autolearn_status
+			         # the account's own Bayes database, which learns the
+			         # item as well (with a Bayes database for each account)
+			         bayes_user => (($per_user_bayes && defined $recipid &&
+			                         $recipid =~ /^([1-9][0-9]*)$/ && !$default_account{$recipid})
+			                        ? "maia-user-$1" : undef),
 		};
 	    push (@{$queue[$worker]}, $task);
 	    $emails_to_process++;
@@ -991,6 +1037,110 @@ sub delete_mail($$$$) {
 
 # Resynchronize the Bayes database after all learning
 # operations have been completed.
+# Checks that a Bayes database for each account can be used with this
+# SpamAssassin configuration, as maiad does, and finds the site-wide
+# database's user name. Returns undef if it can, or else the reason why not.
+sub per_user_bayes_setup() {
+	my $sa = Mail::SpamAssassin->new({});
+	$sa->init(1);
+	my $conf = $sa->{conf};
+	my $why_not;
+	if (!$sa->can('signal_user_changed')) {
+		$why_not = "this version of SpamAssassin cannot change users";
+	} elsif (!$conf->{use_bayes}) {
+		$why_not = "Bayes is turned off in SpamAssassin (use_bayes)";
+	} elsif (($conf->{bayes_store_module} || '') !~
+	           /^Mail::SpamAssassin::BayesStore::(?:SQL|MySQL|PgSQL)\z/) {
+		$why_not = "the Bayes database is not kept in SQL (bayes_store_module)";
+	} else {
+		# sender reputation kept in SQL is stored by user name as well
+		for my $t (['use_txrep',            'txrep_factory',            'TxRep'],
+		           ['use_auto_welcomelist', 'auto_welcomelist_factory', 'AWL'],
+		           ['use_auto_whitelist',   'auto_whitelist_factory',   'AWL']) {
+			my ($use, $factory, $name) = @$t;
+			if ($conf->{$use} && ($conf->{$factory} || '') =~ /SQL/i &&
+			    (!defined $conf->{user_awl_sql_override_username} ||
+			     $conf->{user_awl_sql_override_username} eq '')) {
+				$why_not = "sender reputation ($name) is kept in SQL and " .
+				           "user_awl_sql_override_username is not set";
+				last;
+			}
+		}
+	}
+	if (!defined $why_not) {
+		# the name the site-wide database is stored under, found the way
+		# SpamAssassin's SQL Bayes store finds it
+		my $site = $conf->{bayes_sql_override_username};
+		$site = $sa->{username}  if !defined $site || $site eq '';
+		$site = 'GLOBALBAYES'    if !defined $site || $site eq '';
+		if ($site =~ /^maia-user-\d+\z/) {
+			$why_not = "the site-wide Bayes user name \"$site\" has the form of an account's name";
+		} else {
+			$bayes_site_user = $site;
+		}
+	}
+	$sa->finish;
+	return $why_not;
+}
+
+
+# Tells a worker's SpamAssassin which Bayes user it works for, unless it is
+# that user already. The database of the user so far is closed first.
+sub set_bayes_user($$$) {
+	my ($wid, $sa, $name) = @_;
+
+	return if defined $sa->{maia_bayes_user} && $sa->{maia_bayes_user} eq $name;
+	delete $sa->{maia_bayes_user};
+	$sa->{bayes_scanner}->force_close(1) if $sa->{bayes_scanner};
+	$sa->signal_user_changed({ username => $name,
+	                           user_dir => $sa->{user_dir},
+	                           userstate_dir => $sa->{userstate_dir} });
+	$sa->{maia_bayes_user} = $name;
+}
+
+
+# Teaches the Bayes database of an account (Bayes user $name) that a message
+# is spam, or ham. Only SpamAssassin's Bayes plugin is called: learning
+# through Mail::SpamAssassin::learn would have every plugin learn the message
+# once more, and sender reputation (TxRep) moves a sender's standing each
+# time it is told to learn. As SpamAssassin's own learning does, a message
+# that bayes_ignore_from or bayes_ignore_to names is not learned.
+# Returns true if the message was learned.
+sub learn_for_account($$$$$$) {
+	my ($wid, $timer, $sa, $msg, $isspam, $name) = @_;
+	my $learned = 0;
+
+	if ($dry_run) {
+		my $prefix = "Worker $wid";
+		output(LOG_DEBUG_WORKER, $wid, $prefix, sprintf("DRY RUN: Pretending to learn email as %s for %s",
+		                                       ($isspam ? 'SPAM' : 'HAM'), $name));
+		return 1;
+	}
+
+	set_bayes_user($wid, $sa, $name);
+	my $scanner = $sa->{bayes_scanner};
+	my ($plugin) = grep { ref($_) eq 'Mail::SpamAssassin::Plugin::Bayes' }
+	                    @{$sa->{plugins}->{plugins}};
+	if ($scanner && $plugin && $sa->{conf}->{use_learner}) {
+		my $mail_obj = prepare_message($wid, $timer, $msg);
+		fatal($wid, "Failed to prepare message") if (!$mail_obj);
+		my $ignore = 0;
+		if ($scanner->{use_ignores}) {
+			my $pms = Mail::SpamAssassin::PerMsgStatus->new($sa, $mail_obj);
+			$ignore = $scanner->ignore_message($pms);
+			$pms->finish();
+		}
+		if (!$ignore) {
+			$learned = $plugin->learn_message({ isspam => ($isspam ? 1 : 0),
+			                                    msg => $mail_obj, id => undef });
+		}
+		$mail_obj->finish();
+	}
+	section_time($wid, $timer, 'train-bayes-account');
+	return $learned;
+}
+
+
 sub resync_bayes($$) {
 	my ($wid, $timer) = @_;
 
@@ -1050,6 +1200,7 @@ sub do_learn($$$$$) {
        if (!defined($sa)) {
 	      fatal($wid, "SpamAssassin object does not exist!");
        }
+       set_bayes_user($wid, $sa, $bayes_site_user) if $per_user_bayes;
        my $mail_obj = prepare_message($wid, $timer, $msg);
 	   fatal($wid, "Failed to prepare message") if (!$mail_obj);
        $learner = $sa->learn($mail_obj, undef, $isspam, 0);
@@ -1090,6 +1241,7 @@ sub do_report($$$$$) {
        if (!defined($sa)) {
 	      fatal($wid, "SpamAssassin object does not exist!");
        }
+       set_bayes_user($wid, $sa, $bayes_site_user) if $per_user_bayes;
        my $mail_obj = prepare_message($wid, $timer, $msg);
 	   fatal($wid, "Failed to prepare message") if (!$mail_obj);
 
@@ -1132,10 +1284,11 @@ sub rate_summary($$$) {
 
 # overall performance summary of this processing run, 
 # including final cleanup before termination.
-sub final_summary($$$$$$$$$) {
+sub final_summary($$$$$$$$$$) {
 	my ($wid, $timer, $emails_processed, $emails_to_process,
 		$total_learned_ham, $total_learned_spam,
-		$total_reported_spam, $total_skipped, $total_time_spent) = @_;
+		$total_reported_spam, $total_skipped, $total_time_spent,
+		$total_learned_own) = @_;
 		
 	my $prefix = 'Master';
 
@@ -1144,6 +1297,9 @@ sub final_summary($$$$$$$$$) {
            ($emails_to_process == 1 ? '' : 's'), 
            ($emails_processed == 0 ? 0 : int(100 * $emails_processed / $emails_to_process + 0.5)),
            $total_learned_ham, $total_learned_spam, $total_reported_spam, $total_skipped));
+    if ($per_user_bayes) {
+       output(LOG_INFO, $wid, $prefix, sprintf("%d learned by accounts' own Bayes databases", $total_learned_own));
+    }
     section_time($wid, $timer, "debug-summary");
 
     # If any learning has taken place, resynchronize the
@@ -1170,6 +1326,7 @@ sub worker_summary($$$) {
 	my $total_reported_spam = 0;
 	my $total_skipped = 0;
 	my $total_time_spent = 0;
+	my $total_learned_own = 0;
 	my $completed = 0;
 	my $learned_ham = 0;
 	my $learned_spam = 0;
@@ -1190,6 +1347,7 @@ sub worker_summary($$$) {
 	    $skipped = $results[$_][4];
 	    $time_start = $results[$_][5];
 	    $worker_timer = $results[$_][6];
+	    $total_learned_own += ($results[$_][7] || 0);
 	
         output(LOG_DEBUG_WORKER, $wid, $prefix, sprintf("Worker %d processed %d email%s (%d learned ham, %d learned spam, %d reported spam, %d skipped)", 
 		                         $_, $completed, ($completed == 1 ? '' : 's'), 
@@ -1208,7 +1366,8 @@ sub worker_summary($$$) {
      section_time($wid, $timer, "worker-summary");
 
      return ($emails_processed, $total_learned_ham, $total_learned_spam,
-	         $total_reported_spam, $total_skipped, $total_time_spent);
+	         $total_reported_spam, $total_skipped, $total_time_spent,
+	         $total_learned_own);
 }
 
 
@@ -1369,6 +1528,7 @@ sub process_mail($) {
 	my $learned_spam = 0;
 	my $reported_spam = 0;
 	my $skipped = 0;
+	my $learned_own = 0; # learned by accounts' own Bayes databases
 	my $timer = [ ]; # timing log for this worker
 	my $worker_time_start = Time::HiRes::time;
 	timer_init($wid, $timer);
@@ -1383,6 +1543,12 @@ sub process_mail($) {
 	                    learn_to_journal => 0,
 	                    wait_for_lock => 0,
 	                    no_relearn => 0 });
+	if ($per_user_bayes) {
+	    # bayes_sql_override_username would keep every database on the
+	    # site-wide one; the user name is given before each learn instead
+	    $sa->{conf}->{bayes_sql_override_username} = '';
+	    set_bayes_user($wid, $sa, $bayes_site_user);
+	}
 	section_time($wid, $timer, 'worker-sa-init');
 	
 	# Establish our own database connection for this worker
@@ -1398,6 +1564,12 @@ EOQ
 
     section_time($wid, $timer, 'worker-db-init');
 
+    # The contents of the mail item last fetched. Every row of one item is
+    # on this worker, one after another, and the item is deleted once no
+    # row disagrees; with a Bayes database for each account, a later
+    # recipient's row still teaches that account's own database from this.
+    my ($item_id, $item_contents);
+
     # Emails in each worker's queue are processed serially
     foreach my $email (@$queue) {
 		my $mailid = $email->{mailid};
@@ -1406,6 +1578,9 @@ EOQ
 		my $size = $email->{size};
 		my $score = $email->{score};
 		my $autolearn_status = $email->{autolearn};
+		# the account's own Bayes database, if it learns the item as well
+		my $own = ($learn ? $email->{bayes_user} : undef);
+		my $contents;  # the item, once fetched
 
         # Four possible mail types at this point:
         #
@@ -1447,6 +1622,22 @@ EOQ
 		          $mailid));
 		   $skipped++;
 
+		   # The account's own database may not have learned it, though
+		   if (defined $own) {
+		      $sth->execute($mailid)
+		         or fatal($wid, "Execute failed: " . $dbh->errstr);
+		      if (my @row = $sth->fetchrow_array()) {
+		         $contents = (defined $row[0] ? $row[0] : "");
+		         if (defined $key) {
+		            $contents = decrypt_text($wid, $key, $contents);
+		         }
+		         ($item_id, $item_contents) = ($mailid, $contents);
+		      } elsif (defined $item_id && $item_id == $mailid) {
+		         $contents = $item_contents;
+		      }
+		      $sth->finish;
+		   }
+
         # Everything else needs SpamAssassin's attention
         } else {
 		
@@ -1454,7 +1645,7 @@ EOQ
 			   or fatal($wid, "Execute failed: " . $dbh->errstr);
 
 		   my $found = 0;
-		   my $contents = "";
+		   $contents = "";
 		   if (my @row = $sth->fetchrow_array()) {
 				$found = 1;
 				$contents = (defined $row[0] ? $row[0] : "");
@@ -1463,6 +1654,13 @@ EOQ
 
 	       if ($found && defined $key) {
 		      $contents = decrypt_text($wid, $key, $contents);
+	       }
+	       if ($found) {
+		      ($item_id, $item_contents) = ($mailid, $contents);
+	       } else {
+		      # gone: an account's own database may still learn the copy
+		      # kept from the item's earlier row
+		      $contents = ((defined $item_id && $item_id == $mailid) ? $item_contents : undef);
 	       }
 
 	       # The item is gone when another recipient's row of it was handled
@@ -1541,6 +1739,20 @@ EOQ
 	       }
 	
 	    }
+
+	    # With a Bayes database for each account, the account's own
+	    # database learns the item as well
+	    if (defined $own && defined $contents) {
+	       if (learn_for_account($wid, $timer, $sa, $contents, $isspam, $own)) {
+	          $learned_own++;
+	          output(LOG_DEBUG, $wid, $prefix, sprintf("Learned email %d as %s for %s%s", $mailid,
+	                                         ($isspam ? "spam" : "ham"), $own,
+	                                         ($isauto ? " (auto)" : "")));
+	       } else {
+	          output(LOG_DEBUG, $wid, $prefix, sprintf("Email %d not learned for %s (learned already)",
+	                                          $mailid, $own));
+	       }
+	    }
 	
         # Remove all recipient references to the mail item
         # (and the item itself, if no other recipients remain)
@@ -1559,7 +1771,7 @@ EOQ
 	
     output(LOG_DEBUG_WORKER, $wid, $prefix, "Shutting down");
 	return ($completed, $learned_ham, $learned_spam, $reported_spam, 
-            $skipped, $worker_time_start, $timer);
+            $skipped, $worker_time_start, $timer, $learned_own);
 
 	### END OF WORKER THREAD ###
 }
