@@ -129,6 +129,9 @@
         {component => "Convert::UUlib", type => "module", regexp => "", minver => "1.6",
          reason => "required by Maia Mailguard; versions before 1.6 have known memory-safety bugs"},
 
+        {component => "Crypt::Blowfish", type => "module", regexp => "", minver => "",
+         reason => "Maia Mailguard's optional encryption of stored mail (\$key_file) requires this"},
+
         {component => "Crypt::OpenSSL::RSA", type => "module", regexp => "", minver => "",
          reason => "SpamAssassin's optional DKIM plugin requires this"},
 
