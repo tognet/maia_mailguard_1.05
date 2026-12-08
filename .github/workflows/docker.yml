@@ -1,0 +1,100 @@
+name: docker
+
+# Builds the Docker images of tognet/maiamailguard-docker from this
+# repository's commit and runs that project's end-to-end tests with it: the
+# database in the project's own container, in a separate MariaDB and in a
+# separate PostgreSQL, mail through the filter, the web interface, and the
+# maintenance scripts. The workflow and its tests live in that repository;
+# this file only says which Maia commit to build.
+#
+# Pull requests into maiad-hardening, and pushes to it, that change what the
+# images are built from start it. The tests run strictly: a test that finds
+# what it tests missing from this commit fails the run.
+#
+# A fix whose test is not in that project's main branch yet: name the branch
+# that has it on a line of its own in the pull request's description,
+#
+#   Docker-tests: some-branch
+#
+# and the tests (and Dockerfile) are taken from that branch. The workflow
+# itself always comes from main.
+on:
+  pull_request:
+    branches: [maiad-hardening]
+    paths:
+      - 'linux/maiad'
+      - 'linux/cfg_tpl/**'
+      - 'maia_scripts/**'
+      - 'php/**'
+      - 'maia_templates/**'
+      - 'files/*.sql'
+      - 'files/*.cf'
+      - 'files/htmlpurifier-*'
+      - '.github/workflows/docker.yml'
+  push:
+    branches: [maiad-hardening]
+    paths:
+      - 'linux/maiad'
+      - 'linux/cfg_tpl/**'
+      - 'maia_scripts/**'
+      - 'php/**'
+      - 'maia_templates/**'
+      - 'files/*.sql'
+      - 'files/*.cf'
+      - 'files/htmlpurifier-*'
+      - '.github/workflows/docker.yml'
+  workflow_dispatch:
+    inputs:
+      docker_ref:
+        description: Branch of maiamailguard-docker whose tests to use
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    outputs:
+      maia_ref: ${{ steps.pick.outputs.maia_ref }}
+      maia_repo: ${{ steps.pick.outputs.maia_repo }}
+      docker_ref: ${{ steps.pick.outputs.docker_ref }}
+    steps:
+      - id: pick
+        env:
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          DISPATCH_DOCKER_REF: ${{ inputs.docker_ref }}
+        run: |
+          if [ -n "$PR_SHA" ]; then
+            ref=$PR_SHA repo=$PR_REPO
+            docker_ref=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^[[:space:]]*Docker-tests:[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' | head -n 1)
+          else
+            ref=$GITHUB_SHA repo=$GITHUB_REPOSITORY
+            docker_ref=$DISPATCH_DOCKER_REF
+          fi
+          docker_ref=${docker_ref:-main}
+          printf '%s' "$docker_ref" | grep -Eqx '[A-Za-z0-9._/-]+' \
+            || { echo "Docker-tests: '$docker_ref' is not a branch name"; exit 1; }
+          printf '%s' "$repo" | grep -Eqx '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+' \
+            || { echo "unexpected repository name '$repo'"; exit 1; }
+          echo "Maia: https://github.com/$repo at $ref; Docker tests from maiamailguard-docker $docker_ref"
+          {
+            echo "maia_ref=$ref"
+            echo "maia_repo=https://github.com/$repo"
+            echo "docker_ref=$docker_ref"
+          } >> "$GITHUB_OUTPUT"
+
+  docker:
+    needs: source
+    uses: tognet/maiamailguard-docker/.github/workflows/build.yml@main
+    with:
+      maia_ref: ${{ needs.source.outputs.maia_ref }}
+      maia_repo: ${{ needs.source.outputs.maia_repo }}
+      docker_ref: ${{ needs.source.outputs.docker_ref }}
+      strict: true
