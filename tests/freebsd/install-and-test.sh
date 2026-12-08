@@ -124,6 +124,25 @@ if [ "$status" = 0 ] && ! grep -q -i -e 'FAILED' -e 'not found' -e 'NOT INSTALLE
 else
     fail "configtest.pl (status $status) reports problems, above"
 fi
+# maiad is started as root, so configtest.pl checks that it is root's, in a
+# directory only root can change (docs/maiad-install-path.txt). Then once
+# more with /usr/local/sbin writable by its group for a moment, which it has
+# to report.
+if grep -q '^maiad install path *: OK$' /tmp/configtest.log; then
+    ok "configtest.pl finds maiad installed as it should be, in /usr/local/sbin"
+else
+    fail "configtest.pl does not report maiad's install path as OK"
+fi
+sbin_mode=$(stat -f %Mp%Lp /usr/local/sbin)
+chmod g+w /usr/local/sbin
+/usr/local/share/maia-mailguard/scripts/configtest.pl >/tmp/configtest-sbin.log 2>&1
+chmod "$sbin_mode" /usr/local/sbin
+if grep -q '^maiad install path *: WARNING : directory /usr/local/sbin is writable by group or others$' /tmp/configtest-sbin.log; then
+    ok "configtest.pl warns when /usr/local/sbin is writable by its group"
+else
+    fail "configtest.pl does not warn when /usr/local/sbin is writable by its group"
+    grep 'maiad install path' /tmp/configtest-sbin.log
+fi
 
 # A domain, and a policy that filters: upstream's default policy lets
 # everything through.
