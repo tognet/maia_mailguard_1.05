@@ -7,9 +7,10 @@ name: freebsd
 # GitHub has no FreeBSD runners. The vmactions/freebsd-vm action starts a
 # FreeBSD virtual machine on the Linux runner and runs the commands in it.
 #
-# Pull requests into maiad-hardening and pushes to it test every release in
-# the list below. Pull requests into other branches start nothing. A run
-# started by hand tests one release, 15.1 unless another is chosen, or all.
+# Pull requests into maiad-hardening and pushes to it test FreeBSD 15.1.
+# Pull requests into other branches start nothing. FreeBSD 14 has the same
+# ports and packages, so it is tested only by a run started by hand: that
+# tests one release, 15.1 unless another is chosen, or all.
 on:
   pull_request:
     branches: [maiad-hardening]
@@ -57,8 +58,9 @@ jobs:
       fail-fast: false
       matrix:
         # "14" is the newest 14.x the action has. A run started by hand
-        # tests only the release chosen for it, unless that is "all".
-        release: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.release != 'all') && format('["{0}"]', inputs.release) || '["15.1", "14"]') }}
+        # tests the release chosen for it, or both for "all"; every other
+        # run tests 15.1.
+        release: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["15.1"]' || (inputs.release == 'all' && '["15.1", "14"]' || format('["{0}"]', inputs.release))) }}
     steps:
       - uses: actions/checkout@v5
 
