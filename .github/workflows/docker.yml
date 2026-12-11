@@ -4,8 +4,11 @@ name: docker
 # repository's commit and runs that project's end-to-end tests with it: the
 # database in the project's own container, in a separate MariaDB and in a
 # separate PostgreSQL, mail through the filter, the web interface, and the
-# maintenance scripts. The workflow and its tests live in that repository;
-# this file only says which Maia commit to build.
+# maintenance scripts. Twice: with the Linux images (that project's
+# build.yml), and with the FreeBSD images, under Podman in a FreeBSD 15
+# machine (its freebsd.yml), FreeBSD being as much a platform of Maia's as
+# Linux. The workflows and their tests live in that repository; this file
+# only says which Maia commit to build.
 #
 # Pull requests into maiad-hardening, and pushes to it, that change what the
 # images are built from start it. The tests run strictly: a test that finds
@@ -16,8 +19,8 @@ name: docker
 #
 #   Docker-tests: some-branch
 #
-# and the tests (and Dockerfile) are taken from that branch. The workflow
-# itself always comes from main.
+# and the tests (and Dockerfile and Containerfile.freebsd) are taken from
+# that branch, for both. The workflows themselves always come from main.
 on:
   pull_request:
     branches: [maiad-hardening]
@@ -93,6 +96,15 @@ jobs:
   docker:
     needs: source
     uses: tognet/maiamailguard-docker/.github/workflows/build.yml@main
+    with:
+      maia_ref: ${{ needs.source.outputs.maia_ref }}
+      maia_repo: ${{ needs.source.outputs.maia_repo }}
+      docker_ref: ${{ needs.source.outputs.docker_ref }}
+      strict: true
+
+  freebsd:
+    needs: source
+    uses: tognet/maiamailguard-docker/.github/workflows/freebsd.yml@main
     with:
       maia_ref: ${{ needs.source.outputs.maia_ref }}
       maia_repo: ${{ needs.source.outputs.maia_repo }}
