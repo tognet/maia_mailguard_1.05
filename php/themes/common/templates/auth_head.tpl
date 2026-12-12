@@ -15,7 +15,7 @@
 <div class="auth">
 <div class="auth-brand">
 {if $logo_url}<a href="{$logo_url|escape:'html':'UTF-8'}">{/if}<img class="auth-logo" src="{$template_dir}{$logo_file|escape:'html':'UTF-8'}" alt="{$logo_alt_text|escape:'html':'UTF-8'}" width="{$logo_width}" height="{$logo_height}">{if $logo_url}</a>{/if}
-<h1 class="auth-title">{$banner_title|escape:'html':'UTF-8'} <span class="auth-version">{$MAIA_VERSION}</span></h1>
+<h1 class="auth-title">{$banner_title|escape:'html':'UTF-8'}</h1>
 <p class="auth-about">{$lang.about}</p>
 </div>
 <main class="auth-box">

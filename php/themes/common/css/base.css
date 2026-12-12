@@ -193,7 +193,6 @@ input[type="text"], input[type="password"], input[type="email"], input[type="sea
     background: var(--logo-bg);
 }
 .auth-title { color: var(--banner-title); }
-.auth-version { font-size: 15px; font-weight: 400; color: var(--muted); }
 .auth-about { color: var(--muted); }
 .auth-box { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; }
 .auth-box form { display: flex; flex-direction: column; gap: 14px; }
