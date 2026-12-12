@@ -78,7 +78,7 @@
 
     // Table headers
     $lang['header_spam'] =  "Suspected Spam";
-    $lang['header_viruses'] =  "Viruses/Malware";
+    $lang['header_viruses'] =  "Viruses";
     $lang['header_banned_files'] =  "Banned File Attachments";
     $lang['header_bad_headers'] =  "Invalid Mail Headers";
     $lang['header_quarantine_contents'] =  "Quarantine Contents";

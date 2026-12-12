@@ -97,9 +97,9 @@
     $lang['link_more_rules'] = "Show %d more rules";
 
     // Not translated yet
-    $lang['link_blacklist'] = 'Block this address';
-    $lang['link_whitelist'] = 'Allow this address';
-    $lang['link_toggle_header'] = "Toggle Header Detail";
+    $lang['link_blacklist'] = 'Always block sender';
+    $lang['link_whitelist'] = 'Always allow sender';
+    $lang['link_toggle_header'] = "Full Headers";
     $lang['text_smtp_sender'] = "SMTP sender";
 
 ?>

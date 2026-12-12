@@ -77,7 +77,7 @@
     $lang['menu_welcome'] =  "Startscherm";
     $lang['menu_stats'] =  "Statistieken";
     $lang['menu_settings'] =  "Instellingen";
-    $lang['menu_whiteblacklist'] =  "W/B List";
+    $lang['menu_whiteblacklist'] =  "Allow/Block list";
     $lang['menu_quarantine'] =  "Quarantaine";
     $lang['menu_report'] =  "Rapporteer Spam";
     $lang['menu_admin'] =  "Beheer";

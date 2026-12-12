@@ -129,6 +129,11 @@
                 for (var j = 0; j < places.length; j++) {
                     places[j].textContent = totals[places[j].getAttribute("data-count")];
                 }
+                // the number of items on the confirm button: those shown
+                var shown = document.querySelector("[data-confirm-count]");
+                if (shown) {
+                    shown.textContent = totals.spam + totals.ham + totals["delete"];
+                }
             };
 
             // Rows that do not match the filter are hidden and left out of

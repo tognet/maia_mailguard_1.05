@@ -77,12 +77,12 @@
     $lang['menu_welcome'] = "Welcome";
     $lang['menu_stats'] =  "Stats";
     $lang['menu_settings'] =  "Settings";
-    $lang['menu_whiteblacklist'] =  "W/B List";
+    $lang['menu_whiteblacklist'] =  "Allow/Block list";
     $lang['menu_quarantine'] =  "Quarantine";
     $lang['menu_report'] =  "Report Spam";
     $lang['menu_admin'] =  "Admin";
     $lang['menu_help'] =  "Help";
-    $lang['menu_logout'] =  "Logout";
+    $lang['menu_logout'] =  "Log out";
     $lang['text_color_mode'] = "Color mode";
     $lang['text_mode_light'] = "Light";
     $lang['text_mode_dark'] = "Dark";

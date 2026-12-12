@@ -77,7 +77,7 @@
     $lang['banner_subtitle'] =  "Report Spam";
 
     // Table headers
-    $lang['header_suspected_ham'] =  "Unconfirmed Non-spam";
+    $lang['header_suspected_ham'] =  "Non-spam";
     $lang['header_ham_cache_contents'] =  "Non-spam Cache Contents";
 
     // Text messages

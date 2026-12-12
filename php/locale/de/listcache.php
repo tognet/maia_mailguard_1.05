@@ -95,7 +95,8 @@
     $lang['text_on_this_page'] = "On this page:";
     $lang['text_list_empty'] = "There is nothing in this list.";
     $lang['button_reset'] = "Reset";
-    $lang['button_deliver'] = "Deliver";
+    $lang['button_deliver'] = "Release";
+    $lang['button_confirm_items'] = 'Bestätige den Status dieser E-Mails';   // no number in it yet: this language's own wording of the button
 
     // Not translated yet
     $lang['button_ns_delete'] = 'Not sure - Delete';

@@ -61,9 +61,9 @@
 </div>
 {form action="view.php`$msid`id=`$id`&amp;cache_type=`$cache_type`" name="viewmail"}
 <div class="mail-actions">
-<button type="submit" name="cache_item[m][{$id}]" value="spam" class="btn{if $usual == 'spam'} btn-spam{/if}">{$actionlang[1]}</button>
-<button type="submit" name="cache_item[m][{$id}]" value="ham" class="btn{if $usual == 'ham'} btn-ok{/if}">{$actionlang[0]}</button>
-<button type="submit" name="cache_item[m][{$id}]" value="delete" class="btn{if $usual == 'delete'} btn-drop{/if}">{$actionlang[2]}</button>
+<button type="submit" name="cache_item[m][{$id}]" value="spam" class="btn{if $usual == 'spam'} btn-spam{/if}">{$lang.button_spam}</button>
+<button type="submit" name="cache_item[m][{$id}]" value="ham" class="btn{if $usual == 'ham'} btn-ok{/if}">{if $cache_type == 'ham' || $cache_type == 'spam'}{$lang.button_ham}{else}{$lang.button_deliver}{/if}</button>
+<button type="submit" name="cache_item[m][{$id}]" value="delete" class="btn{if $usual == 'delete'} btn-drop{/if}">{$lang.button_delete}</button>
 <button type="submit" name="cache_item[m][{$id}]" value="resend" class="btn">{$lang.button_resend}</button>
 </div>
 </form>

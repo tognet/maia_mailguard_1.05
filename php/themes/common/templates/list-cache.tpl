@@ -98,7 +98,8 @@
 </div>
 <div class="confirm-buttons">
 <button type="reset" class="btn">{$lang.button_reset}</button>
-<button type="submit" name="submit" value="confirm" class="btn btn-primary">{$lang.button_confirm}</button>
+{capture name="shown" assign="shown"}<span data-confirm-count>{$row|count}</span>{/capture}
+<button type="submit" name="submit" value="confirm" class="btn btn-primary"><span>{$lang.button_confirm_items|sprintf:$shown}</span></button>
 </div>
 </div>
 {/if}
