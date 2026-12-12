@@ -78,7 +78,7 @@
 
     // Table headers
     $lang['header_spam'] =  "Misstänkt Spam";
-    $lang['header_viruses'] =  "Viruses/Malware";
+    $lang['header_viruses'] =  "Viruses";
     $lang['header_banned_files'] =  "Förbjudna bilagor";
     $lang['header_bad_headers'] =  "Otillåtna brevhuvuden";
     $lang['header_quarantine_contents'] =  "Karantäninnehåll";

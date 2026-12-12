@@ -82,11 +82,11 @@
     $lang['link_rescue'] =  "Rescue this mail";
     $lang['link_resend'] =  "(Re)Deliver this mail";
     $lang['link_confirm_ham'] =  "Confirm this Non-spam";
-    $lang['link_view_raw'] =  "View Raw";
+    $lang['link_view_raw'] =  "View raw source";
     $lang['link_view_decoded'] =  "View Decoded";
-    $lang['link_whitelist'] = 'Allow this address';
-    $lang['link_blacklist'] = 'Block this address';
-    $lang['link_toggle_header'] = "Toggle Header Detail";
+    $lang['link_whitelist'] = 'Always allow sender';
+    $lang['link_blacklist'] = 'Always block sender';
+    $lang['link_toggle_header'] = "Full Headers";
     $lang['link_toggle_smtp_sender'] = "Toggle SMTP sender";
 
     $lang['text_smtp_sender'] = "SMTP sender";
