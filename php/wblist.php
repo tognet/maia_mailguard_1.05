@@ -135,6 +135,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             exit;
     } else {
         $_SESSION["message"] = $lang[$result];
+        // Added from the mail viewer: go back to that message.
+        if (isset($_POST['view_id']) && isset($_POST['view_type'])
+            && ctype_digit((string) $_POST['view_id'])
+            && in_array($_POST['view_type'], mail_list_types(), true)
+        ) {
+            header("Location: view.php{$msid}id=" . $_POST['view_id'] . "&cache_type=" . $_POST['view_type']);
+            exit;
+        }
         header("Location: wblist.php{$sid}");
         exit;
     }

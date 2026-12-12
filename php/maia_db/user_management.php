@@ -1397,6 +1397,33 @@ function get_user_value($user_id, $key)
 }
 
     /*
+    * get_user_spam_level(): Returns the score at which a user's mail is
+    *                        considered spam, or false if the user's
+    *                        addresses do not all share one level, or
+    *                        the level is 999 or more (which stands for
+    *                        "never").
+    */
+function get_user_spam_level($user_id)
+{
+    global $dbh;
+
+    $sth = $dbh->prepare(
+        "SELECT DISTINCT policy.spam_tag2_level AS spam_level " .
+        "FROM users, policy " .
+        "WHERE users.policy_id = policy.id AND users.maia_user_id = ?"
+    );
+    $sth->execute(array($user_id));
+    $levels = array();
+    while ($row = $sth->fetch()) {
+        $levels[] = $row["spam_level"];
+    }
+    if (count($levels) == 1 && is_numeric($levels[0]) && $levels[0] < 999) {
+        return (float) $levels[0];
+    }
+    return false;
+}
+
+    /*
     * get_maia_user_row(): Returns a hash corresponding to a user's personal settings.
     *                      Call this to get all values in a user's config.
     */
