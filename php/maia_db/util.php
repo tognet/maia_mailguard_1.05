@@ -177,19 +177,14 @@ function get_default_theme()
     $sth = $dbh->prepare("SELECT theme_id FROM maia_users WHERE user_name=?");
     $sth->execute(array('@.'));
 
-    if ($row=$sth->fetch()) {
+    // One row is read. (A second read of the same result found nothing
+    // and replaced the answer with false, so no default was ever found.)
+    if ($row = $sth->fetch(PDO::FETCH_ASSOC)) {
         $default_theme_id = $row['theme_id'];
     } else {
         // ack! no default?
         $default_theme_id = false;
     }
-
-    if ($row = $sth->fetch(PDO::FETCH_ASSOC)) {
-      $default_theme_id = $row['theme_id'];
-      } else {
-        // ack! no default?
-        $default_theme_id = false;
-      }
 
     return $default_theme_id;
 }
