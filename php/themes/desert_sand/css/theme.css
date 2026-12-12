@@ -55,16 +55,44 @@
     --drop-text: #FFFFFF;
     --seg-bg: #FFFFFF;
     --seg-border: #8A7A6A;
-    --seg-border-list: #9E7A7A;
     --seg-text: #3A332C;
 
-    /* Mail lists */
-    --cat-spam-bg: #FFB0B0;
+    /* Mail lists. Each list has its own colours for its band and current
+       tab, its column heads, and its rows (two, taken in turn). */
+    --cat-spam-bg: #FFB0B0;     /* suspected spam */
     --cat-spam-text: #3B0A0E;
-    --th-bg: #FFC4C4;
-    --th-text: #3B0A0E;
-    --row-a: #FFDCDC;
-    --row-b: #FFCFCF;
+    --th-spam-bg: #FFC4C4;
+    --th-spam-text: #3B0A0E;
+    --row-spam-a: #FFDCDC;
+    --row-spam-b: #FFCFCF;
+    --cat-ham-bg: #E4E36A;     /* unconfirmed non-spam */
+    --cat-ham-text: #2B2A00;
+    --th-ham-bg: #EDEC9A;
+    --th-ham-text: #2B2A00;
+    --row-ham-a: #F8F7D6;
+    --row-ham-b: #F1F0C2;
+    --cat-virus-bg: #A6FFA6;     /* viruses */
+    --cat-virus-text: #0B3B14;
+    --th-virus-bg: #BDF7BD;
+    --th-virus-text: #0B3B14;
+    --row-virus-a: #DFFBDF;
+    --row-virus-b: #D0F5D0;
+    --cat-banned-bg: #C9BBFF;     /* banned files */
+    --cat-banned-text: #1F1147;
+    --th-banned-bg: #D7CCFB;
+    --th-banned-text: #1F1147;
+    --row-banned-a: #ECE8FC;
+    --row-banned-b: #E1DAF8;
+    --cat-header-bg: #FFB040;     /* bad headers */
+    --cat-header-text: #3D2400;
+    --th-header-bg: #FFCB80;
+    --th-header-text: #3D2400;
+    --row-header-a: #FFE9C6;
+    --row-header-b: #FFDFAD;
+
+    /* Rows marked as something other than the list's usual choice (spam,
+       not spam or deliver, delete), then other row and tile colours */
+    --row-spam: #FFDCDC;
     --row-ok: #F1F0C2;
     --row-drop: #E8E4DF;
     --row-drop-text: #5C544C;
@@ -142,16 +170,44 @@
     --drop-text: #1A1612;
     --seg-bg: #1A1612;
     --seg-border: #5A4C3E;
-    --seg-border-list: #5A4C3E;
     --seg-text: #E3D8CC;
 
-    /* Mail lists */
-    --cat-spam-bg: #B5352B;
+    /* Mail lists. Each list has its own colours for its band and current
+       tab, its column heads, and its rows (two, taken in turn). */
+    --cat-spam-bg: #B5352B;     /* suspected spam */
     --cat-spam-text: #FFFFFF;
-    --th-bg: #332A21;
-    --th-text: #F1E9E0;
-    --row-a: #221C16;
-    --row-b: #28211A;
+    --th-spam-bg: #332A21;
+    --th-spam-text: #F1E9E0;
+    --row-spam-a: #221C16;
+    --row-spam-b: #28211A;
+    --cat-ham-bg: #27708C;     /* unconfirmed non-spam */
+    --cat-ham-text: #FFFFFF;
+    --th-ham-bg: #332A21;
+    --th-ham-text: #F1E9E0;
+    --row-ham-a: #221C16;
+    --row-ham-b: #28211A;
+    --cat-virus-bg: #2F7A4B;     /* viruses */
+    --cat-virus-text: #FFFFFF;
+    --th-virus-bg: #332A21;
+    --th-virus-text: #F1E9E0;
+    --row-virus-a: #221C16;
+    --row-virus-b: #28211A;
+    --cat-banned-bg: #6F55B0;     /* banned files */
+    --cat-banned-text: #FFFFFF;
+    --th-banned-bg: #332A21;
+    --th-banned-text: #F1E9E0;
+    --row-banned-a: #221C16;
+    --row-banned-b: #28211A;
+    --cat-header-bg: #A8601A;     /* bad headers */
+    --cat-header-text: #FFFFFF;
+    --th-header-bg: #332A21;
+    --th-header-text: #F1E9E0;
+    --row-header-a: #221C16;
+    --row-header-b: #28211A;
+
+    /* Rows marked as something other than the list's usual choice (spam,
+       not spam or deliver, delete), then other row and tile colours */
+    --row-spam: #4A241E;
     --row-ok: #1F2E36;
     --row-drop: #151210;
     --row-drop-text: #8F8275;
@@ -191,6 +247,12 @@
         gap: 16px;
         padding: 18px 14px;
         border-right: 1px solid var(--banner-line);
+        /* stays in view while a long page scrolls */
+        position: sticky;
+        top: 0;
+        align-self: flex-start;
+        height: 100vh;
+        overflow-y: auto;
     }
     .brand { flex-direction: column; gap: 8px; padding: 0; text-align: center; }
     .brand-logo img { width: 92px; height: 92px; padding: 0; }

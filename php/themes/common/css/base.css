@@ -30,6 +30,7 @@ h1 { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 700; }
 h2 { margin: 0; font-size: 17px; line-height: 1.3; font-weight: 700; }
 p { margin: 0; }
 .muted { color: var(--muted); }
+[hidden] { display: none !important; }
 
 /* ---- Page shell: banner, menu, tools ---------------------------------- */
 
@@ -172,6 +173,282 @@ input[type="text"], input[type="password"], input[type="email"], input[type="sea
 .card { background: var(--panel); border: 1px solid var(--panel-line); border-radius: 8px; padding: 18px; }
 .notice { background: var(--flag-bg); border-radius: 8px; padding: 12px 14px; }
 
+/* Shown only when the script is running (it sets data-mode on <html>). */
+html:not([data-mode]) [data-needs-js] { display: none; }
+
+.btn-small { padding: 3px 9px; font-size: 13px; }
+.btn-spam, .btn-spam:hover { border-color: var(--spam); background: var(--spam); color: var(--spam-text); }
+.btn-ok, .btn-ok:hover { border-color: var(--ok); background: var(--ok); color: var(--ok-text); }
+.btn-drop, .btn-drop:hover { border-color: var(--drop); background: var(--drop); color: var(--drop-text); }
+
+/* ---- Mail lists and the mail viewer ---------------------------------------- */
+
+/* Each list has its own colours. data-list names the list; the theme gives
+   the colours as --cat-<list>-bg and so on. */
+[data-list="spam"] {
+    --cat-bg: var(--cat-spam-bg); --cat-text: var(--cat-spam-text);
+    --th-bg: var(--th-spam-bg); --th-text: var(--th-spam-text);
+    --row-a: var(--row-spam-a); --row-b: var(--row-spam-b);
+}
+[data-list="ham"] {
+    --cat-bg: var(--cat-ham-bg); --cat-text: var(--cat-ham-text);
+    --th-bg: var(--th-ham-bg); --th-text: var(--th-ham-text);
+    --row-a: var(--row-ham-a); --row-b: var(--row-ham-b);
+}
+[data-list="virus"] {
+    --cat-bg: var(--cat-virus-bg); --cat-text: var(--cat-virus-text);
+    --th-bg: var(--th-virus-bg); --th-text: var(--th-virus-text);
+    --row-a: var(--row-virus-a); --row-b: var(--row-virus-b);
+}
+[data-list="attachment"] {
+    --cat-bg: var(--cat-banned-bg); --cat-text: var(--cat-banned-text);
+    --th-bg: var(--th-banned-bg); --th-text: var(--th-banned-text);
+    --row-a: var(--row-banned-a); --row-b: var(--row-banned-b);
+}
+[data-list="header"] {
+    --cat-bg: var(--cat-header-bg); --cat-text: var(--cat-header-text);
+    --th-bg: var(--th-header-bg); --th-text: var(--th-header-text);
+    --row-a: var(--row-header-a); --row-b: var(--row-header-b);
+}
+
+.mail-page { display: flex; flex-direction: column; gap: 12px; padding-bottom: 0; }
+.mail-page > form { display: flex; flex-direction: column; gap: 12px; flex: 1; }
+.mail-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; font-size: 14px; font-weight: 600; }
+.tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 13px;
+    border: 1px solid var(--panel-line);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--tab-text);
+    text-decoration: none;
+}
+.tab:hover { color: var(--tab-text); text-decoration: underline; }
+.tab[aria-current="page"] { border-color: var(--cat-bg); background: var(--cat-bg); color: var(--cat-text); }
+.tab-count { font-variant-numeric: tabular-nums; }
+.tab-count::before { content: "\00B7\00A0"; }
+
+.mail-filter { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.mail-filter label { color: var(--muted); }
+.mail-filter input { width: 220px; padding: 7px 10px; }
+
+.mail-list { border-radius: 8px; overflow: hidden; }
+.mail-band {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 10px 14px;
+    background: var(--cat-bg);
+    color: var(--cat-text);
+}
+.mail-band-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.mail-band-title h1 { font-size: 20px; }
+.mail-band-title p { font-size: 14px; }
+.mail-band-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.mail-band-tools button {
+    padding: 4px 10px;
+    border: 1px solid var(--cat-text);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--cat-text);
+    font: inherit;
+    cursor: pointer;
+}
+.mail-empty { padding: 28px 14px; background: var(--row-a); text-align: center; }
+.mail-scroll { overflow-x: auto; }
+
+.mail-table { width: 100%; min-width: 860px; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
+.mail-table th {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--row-line);
+    background: var(--th-bg);
+    color: var(--th-text);
+    font-size: 13px;
+    font-weight: 700;
+    text-align: left;
+}
+.mail-table th a { color: var(--th-text); }
+.mail-table th[aria-sort="ascending"] a::after { content: " \25B2"; font-size: 10px; }
+.mail-table th[aria-sort="descending"] a::after { content: " \25BC"; font-size: 10px; }
+.mail-table td { padding: 4px 10px; border-bottom: 1px solid var(--row-line); background: var(--row-a); vertical-align: middle; }
+.mail-table tbody tr:nth-child(even) td { background: var(--row-b); }
+.mail-table .c-score { width: 70px; text-align: right; }
+.mail-table td.c-score { font-weight: 700; font-variant-numeric: tabular-nums; }
+.mail-table .c-date { width: 160px; font-variant-numeric: tabular-nums; }
+.mail-table .c-from { width: 22%; }
+.mail-table .c-to { width: 13%; }
+.mail-table .c-mark { width: 250px; }
+.mail-table-named .c-what { width: 15%; overflow-wrap: anywhere; }
+.mail-table-named .c-from { width: 19%; }
+.mail-table-named .c-to { width: 12%; }
+.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A row marked as something other than the list's usual choice takes that
+   choice's colour. Browsers without :has() leave the row as it was; the
+   choice still shows in the control. */
+.mail-table:not([data-default="spam"]) tbody tr:has(input[value="spam"]:checked) td { background: var(--row-spam); }
+.mail-table:not([data-default="ham"]) tbody tr:has(input[value="ham"]:checked) td { background: var(--row-ok); }
+.mail-table:not([data-default="delete"]) tbody tr:has(input[value="delete"]:checked) td { background: var(--row-drop); color: var(--row-drop-text); }
+.mail-table:not([data-default="delete"]) tbody tr:has(input[value="delete"]:checked) td a { color: var(--row-drop-text); text-decoration: line-through; }
+
+/* The choice for one item: radio buttons drawn as one control. */
+.seg {
+    display: inline-flex;
+    border: 1px solid var(--seg-border);
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--seg-bg);
+}
+.seg label { position: relative; display: flex; }
+.seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.seg span {
+    display: flex;
+    align-items: center;
+    min-height: 30px;
+    padding: 0 10px;
+    color: var(--seg-text);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.seg input[value="spam"]:checked + span { background: var(--spam); color: var(--spam-text); }
+.seg input[value="ham"]:checked + span { background: var(--ok); color: var(--ok-text); }
+.seg input[value="delete"]:checked + span { background: var(--drop); color: var(--drop-text); }
+.seg input:focus-visible + span { outline: 2px solid var(--link); outline-offset: -2px; }
+
+/* Where the list has little room (a phone, a tablet, a narrow window beside
+   a sidebar) each row becomes a block: sender and time, subject, then the
+   score and the choice. This goes by the width of the list itself; browsers
+   without container queries keep the table, which then scrolls sideways. */
+.mail-list { container: mail-list / inline-size; }
+@container mail-list (max-width: 840px) {
+    .mail-scroll { overflow-x: visible; }
+    .mail-table, .mail-table tbody { display: block; min-width: 0; }
+    .mail-table thead { display: none; }
+    .mail-table tbody tr {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas: "from from date" "subject subject subject" "what mark mark";
+        align-items: center;
+        gap: 2px 10px;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--row-line);
+        background: var(--row-a);
+    }
+    .mail-table tbody tr:nth-child(even) { background: var(--row-b); }
+    .mail-table td { display: block; min-width: 0; padding: 0; border: 0; }
+    .mail-table td, .mail-table tbody tr:nth-child(even) td { background: none; }
+    .mail-table .c-what, .mail-table .c-score, .mail-table .c-date, .mail-table .c-from,
+    .mail-table .c-mark, .mail-table-named .c-what, .mail-table-named .c-from { width: auto; }
+    .mail-table .c-from { grid-area: from; font-size: 13px; font-weight: 600; }
+    .mail-table .c-date { grid-area: date; color: var(--muted); font-size: 13px; }
+    .mail-table td.c-to { display: none; }
+    .mail-table .c-subject { grid-area: subject; font-size: 15px; font-weight: 600; }
+    .mail-table .c-what { grid-area: what; font-size: 15px; text-align: left; }
+    .mail-table .c-mark { grid-area: mark; margin-top: 4px; }
+    .mail-table-named tbody tr { grid-template-areas: "from from date" "subject subject subject" "what what what" "mark mark mark"; }
+    .mail-table .seg { display: flex; max-width: 440px; }
+    .mail-table .seg label { flex: 1; }
+    .mail-table .seg span { flex: 1; justify-content: center; min-height: 44px; font-size: 14px; }
+    .mail-table:not([data-default="spam"]) tbody tr:has(input[value="spam"]:checked) { background: var(--row-spam); }
+    .mail-table:not([data-default="ham"]) tbody tr:has(input[value="ham"]:checked) { background: var(--row-ok); }
+    .mail-table:not([data-default="delete"]) tbody tr:has(input[value="delete"]:checked) { background: var(--row-drop); }
+    .mail-table tbody tr:has(input:checked) td { background: none; }
+}
+
+.mail-pages { text-align: center; font-size: 14px; }
+
+.confirm-bar {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    margin: auto -24px 0;
+    padding: 12px 24px;
+    border-top: 1px solid var(--bar-line);
+    background: var(--bar-bg);
+}
+/* A row reached with the keyboard is scrolled clear of the bar. */
+html:has(.confirm-bar) { scroll-padding-bottom: 96px; }
+.confirm-counts { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.confirm-note { color: var(--muted); }
+.confirm-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-left: auto; }
+
+.mail-view { display: flex; flex-direction: column; gap: 14px; margin-bottom: 28px; }
+.mail-view-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; font-size: 14px; font-weight: 600; }
+.mail-subject { font-size: 22px; overflow-wrap: anywhere; }
+.mail-meta { display: flex; flex-direction: column; gap: 5px; font-size: 14px; }
+.mail-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.mail-meta-row form { display: contents; }
+.mail-meta-name { flex: none; width: 96px; color: var(--muted); }
+.mail-meta-value { min-width: 0; overflow-wrap: anywhere; }
+.mail-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.score-box { display: flex; flex-direction: column; gap: 9px; padding: 12px 14px; border-radius: 8px; background: var(--flag-bg); }
+[data-list]:not([data-list="spam"]) .score-box { background: var(--row-a); }
+.score-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.score-head h2 { font-size: 15px; }
+.score-head p { font-size: 14px; }
+.meter { position: relative; height: 8px; border-radius: 4px; background: var(--meter-track); }
+.meter-fill { height: 8px; border-radius: 4px; background: var(--meter-fill); }
+.meter-mark { position: absolute; top: -4px; width: 2px; height: 16px; background: var(--meter-mark); }
+.score-box summary, .mail-headers summary { color: var(--link); font-size: 13px; font-weight: 600; cursor: pointer; }
+.score-box details .rules { margin-top: 9px; }
+.score-box details .rules thead { display: none; }
+.rules { width: 100%; border-collapse: collapse; font-size: 14px; }
+.rules th { padding: 0 12px 4px 0; color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; }
+.rules td { padding: 2px 12px 2px 0; vertical-align: baseline; }
+.rules .rule-score { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.rules td.rule-score { font-weight: 700; }
+.rules .rule-name { width: 34%; padding-right: 0; overflow-wrap: anywhere; }
+.rules td.rule-name { color: var(--muted); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+
+.mail-headers table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 13px; }
+.mail-headers th { width: 150px; padding: 2px 12px 2px 0; color: var(--muted); font-weight: 600; text-align: left; vertical-align: top; }
+.mail-headers td { padding: 2px 0; overflow-wrap: anywhere; }
+
+/* The message itself is shown as on paper: light in both modes, since mail
+   is written for a light background. */
+.mail-body { display: flex; flex-direction: column; gap: 12px; }
+.mail-part { display: flex; flex-direction: column; gap: 4px; }
+.mail-part-type { color: var(--muted); font-size: 12px; font-weight: 600; }
+.paper {
+    padding: 18px 20px;
+    border: 1px solid var(--paper-line);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--paper-text);
+    color-scheme: light;
+    overflow-x: auto;
+}
+.paper pre { margin: 0; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.paper a { color: var(--paper-link); }
+.paper img, .paper table { max-width: 100%; }
+/* Links in a message cannot be followed; where each one leads is shown
+   beside it. */
+.paper .DisplayLink { text-decoration: underline; }
+.paper .DisplayLinkURL {
+    margin-left: 4px;
+    padding: 0 4px;
+    border: 1px solid var(--paper-line);
+    border-radius: 4px;
+    background: var(--paper);
+    color: var(--paper-text);
+    font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+}
+.paper .DisplayLink_host { font-weight: 700; }
+
 /* ---- Pages shown before login: login, logout, failed login --------------- */
 
 .auth {
@@ -225,4 +502,28 @@ input[type="text"], input[type="password"], input[type="email"], input[type="sea
     .menu a { min-height: 44px; }
     .page { padding: 14px; }
     .auth { padding-top: 24px; }
+
+    /* Mail lists: the tabs scroll sideways and the buttons grow. */
+    .mail-page { padding-bottom: 0; }
+    .tabs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; }
+    .tab { flex: none; min-height: 44px; padding: 0 14px; }
+    .mail-filter { width: 100%; }
+    .mail-filter input { flex: 1; width: auto; min-height: 44px; }
+    .mail-band-tools button { min-height: 36px; padding: 4px 12px; }
+    html:has(.confirm-bar) { scroll-padding-bottom: 130px; }
+    .confirm-bar { margin: auto -14px 0; padding: 8px 12px 12px; }
+    .confirm-counts { width: 100%; justify-content: center; font-size: 14px; }
+    .confirm-buttons { width: 100%; }
+    .confirm-buttons .btn { min-height: 48px; }
+    .confirm-buttons .btn-primary { flex: 1; }
+
+    .mail-view { padding: 14px; }
+    .mail-view-nav a { display: inline-flex; align-items: center; min-height: 44px; }
+    .mail-subject { font-size: 19px; }
+    .mail-meta-name { width: 100%; font-size: 12px; }
+    .mail-meta-row .btn { min-height: 44px; flex: 1; }
+    .mail-actions .btn { flex: 1 1 40%; min-height: 48px; }
+    .rules .rule-name { width: 40%; }
+    .mail-headers th { width: 96px; }
+    .paper { padding: 14px; }
 }
