@@ -116,4 +116,20 @@
     // Table column headers
     $lang['header_address'] =  "メールアドレス/ドメイン";
     $lang['header_domain'] = "Domain";
+
+    // The redesigned page. Not translated yet.
+    $lang['text_wb_intro'] = "Mail from an allowed address is never treated as spam. Mail from a blocked address always is.";
+    $lang['header_your_rules'] = "Your rules";
+    $lang['header_rule'] = "Rule";
+    $lang['text_find'] = "Find";
+    $lang['text_all'] = "All";
+    $lang['text_showing'] = 'Showing %1$d of %2$d';
+    $lang['link_show_more'] = "Show more";
+    $lang['link_show_all'] = "Show all %d";
+    $lang['text_no_rules'] = "You have no rules yet.";
+    $lang['text_no_match'] = "No address matches.";
+    $lang['header_domain_rules'] = "Set by your domain administrator";
+    $lang['header_system_rules'] = "Set by your system administrator";
+    $lang['text_domain_rules_hint'] = "These apply to everyone at your domain. You can't change them here.";
+    $lang['text_system_rules_hint'] = "These apply to every account. You can't change them here.";
 ?>

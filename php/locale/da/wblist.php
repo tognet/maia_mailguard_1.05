@@ -96,4 +96,35 @@
     $lang['header_whitelist'] =  "Godkendt";
     $lang['header_blacklist'] =  "Blokeret";
     $lang['header_remove'] =  "Slet";
+
+    // The words of this page's buttons, from this language's own names
+    // for the two lists and for removing a rule.
+    $lang['text_allow'] = $lang['header_whitelist'];
+    $lang['text_allowed'] = $lang['header_whitelist'];
+    $lang['text_block'] = $lang['header_blacklist'];
+    $lang['text_blocked'] = $lang['header_blacklist'];
+    $lang['text_remove'] = $lang['header_remove'];
+
+    // Not translated yet.
+    $lang['text_enter_address'] = "Please enter an address first.";
+    $lang['text_submit_by_click'] = "Please submit the form by clicking one of 'Allow' or 'Block'";
+    $lang['header_domain'] = "Domain";
+    $lang['text_wblist_error'] = "There was an error updating your Allow/Block settings.";
+    $lang['text_wb_deleted'] = 'The address rule has been removed and will be filtered normally.';
+
+    // The redesigned page. Not translated yet.
+    $lang['text_wb_intro'] = "Mail from an allowed address is never treated as spam. Mail from a blocked address always is.";
+    $lang['header_your_rules'] = "Your rules";
+    $lang['header_rule'] = "Rule";
+    $lang['text_find'] = "Find";
+    $lang['text_all'] = "All";
+    $lang['text_showing'] = 'Showing %1$d of %2$d';
+    $lang['link_show_more'] = "Show more";
+    $lang['link_show_all'] = "Show all %d";
+    $lang['text_no_rules'] = "You have no rules yet.";
+    $lang['text_no_match'] = "No address matches.";
+    $lang['header_domain_rules'] = "Set by your domain administrator";
+    $lang['header_system_rules'] = "Set by your system administrator";
+    $lang['text_domain_rules_hint'] = "These apply to everyone at your domain. You can't change them here.";
+    $lang['text_system_rules_hint'] = "These apply to every account. You can't change them here.";
 ?>
