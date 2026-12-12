@@ -290,4 +290,8 @@
     $lang['text_cannot_decrypt'] = "This message is stored encrypted and cannot be decrypted here. " .
                                    "The administrator can check the encryption key file in the system settings " .
                                    "and PHP's mcrypt support on the configuration test page.";
-    ?>
+
+    // Not translated yet
+    $lang['text_no_description'] = "(No description provided)";
+
+?>

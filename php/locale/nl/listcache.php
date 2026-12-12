@@ -91,4 +91,16 @@
 
     $lang['text_messages_confirmed'] = "%d mails zijn als spam bevestigd";
 
+    // The mail lists in the redesigned themes
+    $lang['text_mark_as'] = "Mark as";
+    $lang['text_set_all'] = "Set all to";
+    $lang['text_filter'] = "Filter";
+    $lang['text_filter_hint'] = "Sender or subject";
+    $lang['text_filter_note'] = "Only the items shown will be confirmed.";
+    $lang['text_list_hint'] = "Every item starts as \"%s\". Change the ones that should be something else, then confirm the page.";
+    $lang['text_on_this_page'] = "On this page:";
+    $lang['text_list_empty'] = "There is nothing in this list.";
+    $lang['button_reset'] = "Reset";
+    $lang['button_deliver'] = "Deliver";
+
 ?>
