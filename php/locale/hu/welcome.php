@@ -113,3 +113,10 @@
     $lang['action_virus_cache'] = "Törlés/Visszavétel";
     $lang['action_banned_cache'] = "Törlés/Visszavétel";
     $lang['action_header_cache'] = "Törlés/Visszavétel";
+
+    // The Welcome page in the redesigned themes
+    $lang['header_waiting'] = "Waiting for you";
+    $lang['header_blocked'] = "Blocked so far";
+    $lang['text_nothing_waiting'] = "Nothing waiting.";
+    $lang['text_delete_all_confirm'] = "This deletes all %d items in your lists, confirmed or not. It cannot be undone.";
+

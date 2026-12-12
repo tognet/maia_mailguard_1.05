@@ -134,5 +134,11 @@
     $lang['action_virus_cache'] = "Supprimer/R&eacute;cup&eacute;rer";
     $lang['action_banned_cache'] = "Supprimer/R&eacute;cup&eacute;rer";
     $lang['action_header_cache'] = "Supprimer/R&eacute;cup&eacute;rer";
-    
-    ?>
+
+    // The Welcome page in the redesigned themes
+    $lang['header_waiting'] = "Waiting for you";
+    $lang['header_blocked'] = "Blocked so far";
+    $lang['text_nothing_waiting'] = "Nothing waiting.";
+    $lang['text_delete_all_confirm'] = "This deletes all %d items in your lists, confirmed or not. It cannot be undone.";
+
+?>
