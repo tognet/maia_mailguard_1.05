@@ -1,0 +1,51 @@
+name: copies
+
+# Checks that the copies of maiad and of Maia's scripts kept for each
+# platform (linux/, freebsd/, files/ and maia_scripts/) say the same thing,
+# apart from the paths that differ between Linux and FreeBSD. A fix made to
+# one copy and not to the others fails here. See tests/check-copies.sh,
+# which can also be run by hand.
+#
+# Pull requests into maiad-hardening and pushes to it start it when they
+# change any of the copies. It takes a few seconds.
+on:
+  pull_request:
+    branches: [maiad-hardening]
+    paths:
+      - 'linux/maiad'
+      - 'files/maiad'
+      - 'freebsd/sbin/**'
+      - 'maia_scripts/**'
+      - 'linux/maia_scripts/**'
+      - 'freebsd/maia_scripts/**'
+      - 'tests/check-copies.sh'
+      - '.github/workflows/copies.yml'
+  push:
+    branches: [maiad-hardening]
+    paths:
+      - 'linux/maiad'
+      - 'files/maiad'
+      - 'freebsd/sbin/**'
+      - 'maia_scripts/**'
+      - 'linux/maia_scripts/**'
+      - 'freebsd/maia_scripts/**'
+      - 'tests/check-copies.sh'
+      - '.github/workflows/copies.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copies-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  copies:
+    name: Copies of maiad and the scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compare the copies
+        run: tests/check-copies.sh
