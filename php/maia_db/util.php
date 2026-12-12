@@ -171,6 +171,28 @@ function response_text($cache_type)
     }
 }
 
+    /*
+     * usable_theme_path(): Returns the first of the given theme folder
+     *                      names that can be used, or false if none can.
+     *                      A name can be used if it is a plain folder
+     *                      name and that folder is there under
+     *                      $themes_dir. "common" is never a theme: it
+     *                      holds what all themes share.
+     */
+function usable_theme_path($candidates, $themes_dir)
+{
+    foreach ($candidates as $path) {
+        if (is_string($path) && $path != "common"
+            && preg_match('/^[A-Za-z0-9_-]{1,30}$/', $path)
+            && is_dir($themes_dir . "/" . $path)
+        ) {
+            return $path;
+        }
+    }
+
+    return false;
+}
+
 function get_default_theme()
 {
     global $dbh;

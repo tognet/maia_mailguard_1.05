@@ -91,7 +91,18 @@ class ThemeSmarty extends Smarty
     {
         parent::__construct();
         $this->_basedir = dirname(__FILE__).'/themes/'.$theme.'/';
-        $this->template_dir = $this->_basedir.'templates/';
+        // A page is looked for in the theme's own templates first, then
+        // in the set shared by all themes (themes/common). A theme can
+        // so replace any page, and a theme that brings every page of its
+        // own never uses the shared set.
+        $template_dirs = array();
+        if (is_dir($this->_basedir.'templates')) {
+            $template_dirs[] = $this->_basedir.'templates/';
+        }
+        if (is_dir(dirname(__FILE__).'/themes/common/templates')) {
+            $template_dirs[] = dirname(__FILE__).'/themes/common/templates/';
+        }
+        $this->setTemplateDir($template_dirs);
         $this->compile_dir = $this->_basedir.'compiled/';
         $this->config_dir = $this->_basedir.'config';
         $this->cache_dir = $this->_basedir.'cached/';
@@ -102,6 +113,7 @@ class ThemeSmarty extends Smarty
             $this->addPluginsDir(array($this->_basedir.'code/'));
         }
         $this->assign('template_dir', 'themes/'.$theme.'/');
+        $this->assign('common_dir', 'themes/common/');
     }
         
     function getBaseDir()
@@ -110,7 +122,7 @@ class ThemeSmarty extends Smarty
     }
     function gettemplate_dir()
     {
-           return $this->template_dir;
+           return $this->getTemplateDir(0);
     }
 }
     
@@ -174,14 +186,25 @@ if ($showmenu) {
 
     $sth->execute([$uid]);
 
-    if ($row = $sth->fetch()) {
-        $path = $row['path'];
-    
-    } else { // this really should not be reachable
-        $path = "default";
+    // The account's own theme is tried first, then the default account's
+    // ("@."), then the two themes that come with Maia. A theme whose
+    // folder is gone (it was removed from disk while still chosen) is
+    // passed over, so that the account gets a working page instead of an
+    // error it cannot get past.
+    $own_theme = array();
+    $other_themes = array();
+    while ($row = $sth->fetch()) {
+        if ($uid && $row['id'] == $uid) {
+            $own_theme[] = $row['path'];
+        } else {
+            $other_themes[] = $row['path'];
+        }
     }
-
-    if (! (is_dir(dirname(__FILE__)."/themes/$path") && is_dir(dirname(__FILE__)."/themes/$path/templates") && is_readable(dirname(__FILE__)."/themes/$path/templates"))) {
+    $path = usable_theme_path(
+        array_merge($own_theme, $other_themes, array('ocean_surf', 'desert_sand')),
+        dirname(__FILE__)."/themes"
+    );
+    if ($path === false) {
         exit($lang['error_themes']);
     }
 
