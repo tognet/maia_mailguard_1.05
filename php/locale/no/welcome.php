@@ -119,6 +119,10 @@
     $lang['action_virus_cache'] = "Slette/Redde";
     $lang['action_banned_cache'] = "Slette/Redde";
     $lang['action_header_cache'] = "Slette/Redde";
-    
-    
+
+    // The Welcome page in the redesigned themes
+    $lang['header_waiting'] = "Waiting for you";
+    $lang['header_blocked'] = "Blocked so far";
+    $lang['text_nothing_waiting'] = "Nothing waiting.";
+    $lang['text_delete_all_confirm'] = "This deletes all %d items in your lists, confirmed or not. It cannot be undone.";
 

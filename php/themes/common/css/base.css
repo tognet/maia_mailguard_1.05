@@ -503,6 +503,46 @@ html:has(.confirm-bar) { scroll-padding-bottom: 96px; }
 }
 .paper .DisplayLink_host { font-weight: 700; }
 
+/* ---- Welcome page ----------------------------------------------------------- */
+
+.welcome { display: flex; flex-direction: column; gap: 16px; }
+.welcome-part { display: flex; flex-direction: column; gap: 10px; }
+.welcome-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.waiting {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    padding: 12px 16px;
+    border: 1px solid var(--panel-line);
+    border-radius: 8px;
+    background: var(--panel);
+}
+.waiting-count {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 92px;
+    height: 56px;
+    border-radius: 6px;
+    background: var(--cat-bg);
+    color: var(--cat-text);
+    font-size: 26px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.waiting-none { background: var(--tile-zero-bg); color: var(--tile-zero-text); }
+.waiting-text { flex: 1 1 260px; min-width: 0; font-size: 14px; }
+.waiting-title { color: var(--text); font-size: 17px; font-weight: 700; }
+.welcome-level { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.welcome-level .seg input:checked + span { background: var(--primary-bg); color: var(--primary-text); }
+.welcome-level .seg span { min-height: 38px; padding: 0 16px; font-size: 14px; }
+.welcome-blocked { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.welcome-blocked b { font-variant-numeric: tabular-nums; }
+.welcome-delete summary { color: var(--link); font-size: 14px; font-weight: 600; cursor: pointer; }
+.welcome-delete form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 10px; padding: 12px 14px; border-radius: 8px; background: var(--flag-bg); }
+
 /* ---- Pages shown before login: login, logout, failed login --------------- */
 
 .auth {
@@ -573,6 +613,11 @@ html:has(.confirm-bar) { scroll-padding-bottom: 96px; }
     .confirm-buttons .btn { min-height: 48px; }
     .confirm-buttons .btn-primary { flex: 1; }
 
+    .waiting .btn { width: 100%; min-height: 44px; }
+    .welcome-level .seg { display: flex; width: 100%; }
+    .welcome-level .seg label, .welcome-level .seg span { flex: 1; justify-content: center; min-height: 44px; }
+    .welcome-level .btn, .welcome-delete .btn { width: 100%; min-height: 44px; }
+    .welcome-delete summary { padding: 12px 0; }
     .mail-view { padding: 14px; }
     .mail-view-nav a, .mail-view-steps span { display: inline-flex; align-items: center; min-height: 44px; }
     .mail-view-steps { width: 100%; }
