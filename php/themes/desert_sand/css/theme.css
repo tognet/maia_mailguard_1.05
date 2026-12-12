@@ -1,0 +1,205 @@
+/*
+ * Maia Mailguard: the Desert Sand theme.
+ *
+ * The colours of the theme, as variables used by ../../common/css/base.css.
+ * Each is set twice: once for light and once for dark. Which applies is
+ * the data-mode on <html>, set by ../../common/javascript/maia.js.
+ */
+
+:root {
+    /* Page */
+    --bg: #FBF8F4;
+    --text: #2E2A26;
+    --muted: #62574D;
+    --link: #7A5520;
+    --link-hover: #553A12;
+
+    /* Banner (or sidebar) and menu */
+    --banner-bg: #DFCFBF;
+    --banner-title: #A50000;
+    --banner-text: #3A2E22;
+    --banner-muted: #5A4A3A;
+    --banner-line: #C9B6A2;
+    --logo-bg: transparent;
+    --menu-bg: #EFE5DA;
+    --menu-text: #3A2E22;
+    --menu-current-bg: #FFFFFF;
+    --menu-current-text: #3A2E22;
+
+    /* Light / dark / auto switch */
+    --switch-border: #3A2E22;
+    --switch-text: #3A2E22;
+    --switch-on-bg: #3A2E22;
+    --switch-on-text: #FFFFFF;
+
+    /* Panels, fields, buttons */
+    --panel: #FFFFFF;
+    --panel-line: #E2D5C6;
+    --input-bg: #FFFFFF;
+    --input-border: #8A7A6A;
+    --primary-bg: #6F4E1E;
+    --primary-text: #FFFFFF;
+    --button-bg: #FFFFFF;
+    --button-text: #6F4E1E;
+    --button-border: #6F4E1E;
+    --bar-bg: #FFFFFF;
+    --bar-line: #E2D5C6;
+    --tab-text: #3A2E22;
+
+    /* What an item is marked as: spam or block, not spam or allow, delete */
+    --spam: #A50000;
+    --spam-text: #FFFFFF;
+    --ok: #1D5C85;
+    --ok-text: #FFFFFF;
+    --drop: #5C544C;
+    --drop-text: #FFFFFF;
+    --seg-bg: #FFFFFF;
+    --seg-border: #8A7A6A;
+    --seg-border-list: #9E7A7A;
+    --seg-text: #3A332C;
+
+    /* Mail lists */
+    --cat-spam-bg: #FFB0B0;
+    --cat-spam-text: #3B0A0E;
+    --th-bg: #FFC4C4;
+    --th-text: #3B0A0E;
+    --row-a: #FFDCDC;
+    --row-b: #FFCFCF;
+    --row-ok: #F1F0C2;
+    --row-drop: #E8E4DF;
+    --row-drop-text: #5C544C;
+    --row-line: #FFFFFF;
+    --row-current: #FFFFFF;
+    --tile-ham-bg: #E4E36A;
+    --tile-ham-text: #2B2A00;
+    --tile-zero-bg: #EDE6DE;
+    --tile-zero-text: #62574D;
+
+    /* Message viewer */
+    --flag-bg: #FBECEC;
+    --meter-track: #F0CFCF;
+    --meter-fill: #A50000;
+    --meter-mark: #3B0A0E;
+    --paper: #FFFFFF;
+    --paper-text: #1A1A1A;
+    --paper-line: #D8CCBE;
+    --paper-link: #0B5A8F;
+
+    /* Allow/block list */
+    --wb-a: #FFFFFF;
+    --wb-b: #F7F1EA;
+    --wb-line: #E8DDD0;
+    --wb-th: #DFCFBF;
+    --wb-th-text: #3A2E22;
+}
+
+:root[data-mode="dark"] {
+    /* Page */
+    --bg: #1A1612;
+    --text: #F1E9E0;
+    --muted: #B5A797;
+    --link: #E8C58A;
+    --link-hover: #F5DDB5;
+
+    /* Banner (or sidebar) and menu */
+    --banner-bg: #2A221A;
+    --banner-title: #E8C58A;
+    --banner-text: #F1E9E0;
+    --banner-muted: #B5A797;
+    --banner-line: #3D332A;
+    --logo-bg: #DFCFBF;
+    --menu-bg: #2F271F;
+    --menu-text: #F1E9E0;
+    --menu-current-bg: #E8C58A;
+    --menu-current-text: #2A1E10;
+
+    /* Light / dark / auto switch */
+    --switch-border: #E8C58A;
+    --switch-text: #F1E9E0;
+    --switch-on-bg: #E8C58A;
+    --switch-on-text: #2A1E10;
+
+    /* Panels, fields, buttons */
+    --panel: #241E18;
+    --panel-line: #3D332A;
+    --input-bg: #241E18;
+    --input-border: #7A6A5A;
+    --primary-bg: #E8C58A;
+    --primary-text: #2A1E10;
+    --button-bg: #241E18;
+    --button-text: #E8C58A;
+    --button-border: #E8C58A;
+    --bar-bg: #241E18;
+    --bar-line: #3D332A;
+    --tab-text: #F1E9E0;
+
+    /* What an item is marked as: spam or block, not spam or allow, delete */
+    --spam: #C44536;
+    --spam-text: #FFFFFF;
+    --ok: #7CC4E0;
+    --ok-text: #0E2A36;
+    --drop: #B5A797;
+    --drop-text: #1A1612;
+    --seg-bg: #1A1612;
+    --seg-border: #5A4C3E;
+    --seg-border-list: #5A4C3E;
+    --seg-text: #E3D8CC;
+
+    /* Mail lists */
+    --cat-spam-bg: #B5352B;
+    --cat-spam-text: #FFFFFF;
+    --th-bg: #332A21;
+    --th-text: #F1E9E0;
+    --row-a: #221C16;
+    --row-b: #28211A;
+    --row-ok: #1F2E36;
+    --row-drop: #151210;
+    --row-drop-text: #8F8275;
+    --row-line: #1A1612;
+    --row-current: #3A2F24;
+    --tile-ham-bg: #7CC4E0;
+    --tile-ham-text: #0E2A36;
+    --tile-zero-bg: #332A21;
+    --tile-zero-text: #B5A797;
+
+    /* Message viewer */
+    --flag-bg: #2B2119;
+    --meter-track: #120F0C;
+    --meter-fill: #E0705F;
+    --meter-mark: #FFFFFF;
+    --paper: #F7F3EE;
+    --paper-text: #1A1A1A;
+    --paper-line: #3D332A;
+    --paper-link: #0B5A8F;
+
+    /* Allow/block list */
+    --wb-a: #221C16;
+    --wb-b: #28211A;
+    --wb-line: #1A1612;
+    --wb-th: #332A21;
+    --wb-th-text: #F1E9E0;
+}
+
+/* ---- Layout: the banner, menu and tools form a sidebar on the left ------ */
+
+@media (min-width: 761px) {
+    .app { flex-direction: row; }
+    .app-head {
+        flex: 0 0 220px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding: 18px 14px;
+        border-right: 1px solid var(--banner-line);
+    }
+    .brand { flex-direction: column; gap: 8px; padding: 0; text-align: center; }
+    .brand-logo img { width: 92px; height: 92px; padding: 0; }
+    .brand-title { font-size: 17px; line-height: 22px; }
+    .brand-user { margin: 0; font-size: 13px; color: var(--banner-muted); }
+    .menu { flex-direction: column; flex-wrap: nowrap; padding: 0; background: none; }
+    .menu a { padding: 8px 10px; gap: 10px; }
+    .tools { flex-direction: column; align-items: flex-start; gap: 12px; margin-top: auto; padding: 0; }
+    .logout { padding: 0 10px; gap: 10px; color: var(--menu-text); text-decoration: none; }
+    .logout:hover { color: var(--menu-text); text-decoration: underline; }
+    .app-version { display: block; padding: 0 10px; font-size: 12px; color: var(--banner-muted); }
+}

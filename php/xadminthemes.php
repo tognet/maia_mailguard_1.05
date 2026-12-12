@@ -89,27 +89,25 @@ if (!is_superadmin($uid)) {
 
     // Find out which button we pushed to get here
 if (isset($_POST["install"])) {
-    // A theme is named by its folder under themes/. Only the plain name
-    // of a folder that is there is taken, so that nothing outside
-    // themes/ can be named; 30 characters is what maia_themes holds.
+    // A theme is named by its folder under themes/, and a folder is a
+    // theme if it holds a "name" file. Only the plain name of such a
+    // folder is taken, so that nothing outside themes/ can be named;
+    // 30 characters is what maia_themes holds.
     $theme_path = "";
     if (isset($_POST['theme']) && is_string($_POST['theme'])) {
         $theme_path = trim($_POST['theme']);
     }
-    if (!preg_match('/^[A-Za-z0-9_-]{1,30}$/', $theme_path) || !is_dir("themes/" . $theme_path)) {
+    if (!preg_match('/^[A-Za-z0-9_-]{1,30}$/', $theme_path) || !is_file("themes/" . $theme_path . "/name")) {
         $_SESSION['message'] = $lang['error_not_found'];
         header("Location: adminthemes.php" . $sid);
         exit;
     }
 
-    // The name shown to users is the first line of the folder's "name"
-    // file, or the folder's name if there is none.
-    $name = "";
-    if (is_file("themes/" . $theme_path . "/name")) {
-        $lines = preg_split('/\R/', (string) file_get_contents("themes/" . $theme_path . "/name"));
-        $name = trim($lines[0]);
-        $name = function_exists('mb_substr') ? mb_substr($name, 0, 30, 'UTF-8') : substr($name, 0, 30);
-    }
+    // The name shown to users is the first line of the "name" file, or
+    // the folder's name if that line is empty.
+    $lines = preg_split('/\R/', (string) file_get_contents("themes/" . $theme_path . "/name"));
+    $name = trim($lines[0]);
+    $name = function_exists('mb_substr') ? mb_substr($name, 0, 30, 'UTF-8') : substr($name, 0, 30);
     if ($name == "") {
         $name = $theme_path;
     }

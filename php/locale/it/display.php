@@ -83,6 +83,11 @@
     $lang['menu_admin'] =  "Admin";
     $lang['menu_help'] =  "Aiuto";
     $lang['menu_logout'] =  "Esci";
+    $lang['text_color_mode'] = "Color mode";
+    $lang['text_mode_light'] = "Light";
+    $lang['text_mode_dark'] = "Dark";
+    $lang['text_mode_auto'] = "Auto";
+    $lang['button_menu'] = "Menu";
 
     // Text messages
     $lang['text_version'] =  "Versione";

@@ -1,0 +1,181 @@
+/*
+ * Maia Mailguard: the Ocean Surf theme.
+ *
+ * The colours of the theme, as variables used by ../../common/css/base.css.
+ * Each is set twice: once for light and once for dark. Which applies is
+ * the data-mode on <html>, set by ../../common/javascript/maia.js.
+ */
+
+:root {
+    /* Page */
+    --bg: #F3FAFE;
+    --text: #0F2533;
+    --muted: #45596A;
+    --link: #0B5A8F;
+    --link-hover: #073E63;
+
+    /* Banner (or sidebar) and menu */
+    --banner-bg: #28CAFF;
+    --banner-title: #062B40;
+    --banner-text: #062B40;
+    --banner-muted: #062B40;
+    --banner-line: transparent;
+    --logo-bg: transparent;
+    --menu-bg: #B0ECFF;
+    --menu-text: #0A3A57;
+    --menu-current-bg: #FFFFFF;
+    --menu-current-text: #062B40;
+
+    /* Light / dark / auto switch */
+    --switch-border: #062B40;
+    --switch-text: #062B40;
+    --switch-on-bg: #062B40;
+    --switch-on-text: #FFFFFF;
+
+    /* Panels, fields, buttons */
+    --panel: #FFFFFF;
+    --panel-line: #BFE6F5;
+    --input-bg: #FFFFFF;
+    --input-border: #6E8797;
+    --primary-bg: #0A4A6E;
+    --primary-text: #FFFFFF;
+    --button-bg: #FFFFFF;
+    --button-text: #0A4A6E;
+    --button-border: #0A4A6E;
+    --bar-bg: #FFFFFF;
+    --bar-line: #BFE6F5;
+    --tab-text: #0A3A57;
+
+    /* What an item is marked as: spam or block, not spam or allow, delete */
+    --spam: #B3261E;
+    --spam-text: #FFFFFF;
+    --ok: #0B5A8F;
+    --ok-text: #FFFFFF;
+    --drop: #4A5560;
+    --drop-text: #FFFFFF;
+    --seg-bg: #FFFFFF;
+    --seg-border: #6E8797;
+    --seg-border-list: #9E7A7A;
+    --seg-text: #33434F;
+
+    /* Mail lists */
+    --cat-spam-bg: #FFB0B0;
+    --cat-spam-text: #3B0A0E;
+    --th-bg: #FFC4C4;
+    --th-text: #3B0A0E;
+    --row-a: #FFDCDC;
+    --row-b: #FFCFCF;
+    --row-ok: #F1F0C2;
+    --row-drop: #E2E7EB;
+    --row-drop-text: #505D68;
+    --row-line: #FFFFFF;
+    --row-current: #FFFFFF;
+    --tile-ham-bg: #E4E36A;
+    --tile-ham-text: #2B2A00;
+    --tile-zero-bg: #E3EDF2;
+    --tile-zero-text: #45596A;
+
+    /* Message viewer */
+    --flag-bg: #FFECEC;
+    --meter-track: #F3C9C9;
+    --meter-fill: #B3261E;
+    --meter-mark: #3B0A0E;
+    --paper: #FFFFFF;
+    --paper-text: #1A1A1A;
+    --paper-line: #C9D6DE;
+    --paper-link: #0B5A8F;
+
+    /* Allow/block list */
+    --wb-a: #FFFFFF;
+    --wb-b: #EAF6FC;
+    --wb-line: #D5EEF8;
+    --wb-th: #B0ECFF;
+    --wb-th-text: #0A3A57;
+}
+
+:root[data-mode="dark"] {
+    /* Page */
+    --bg: #0B1D29;
+    --text: #E6F1F6;
+    --muted: #9FB6C3;
+    --link: #6FD3FF;
+    --link-hover: #A6E6FF;
+
+    /* Banner (or sidebar) and menu */
+    --banner-bg: #0F6A91;
+    --banner-title: #FFFFFF;
+    --banner-text: #FFFFFF;
+    --banner-muted: #FFFFFF;
+    --banner-line: transparent;
+    --logo-bg: #E9F9FF;
+    --menu-bg: #103247;
+    --menu-text: #CFEFFC;
+    --menu-current-bg: #28CAFF;
+    --menu-current-text: #062B40;
+
+    /* Light / dark / auto switch */
+    --switch-border: #CFEFFC;
+    --switch-text: #FFFFFF;
+    --switch-on-bg: #CFEFFC;
+    --switch-on-text: #062B40;
+
+    /* Panels, fields, buttons */
+    --panel: #0F2A3A;
+    --panel-line: #1F4C63;
+    --input-bg: #0F2A3A;
+    --input-border: #5C8298;
+    --primary-bg: #28CAFF;
+    --primary-text: #062B40;
+    --button-bg: #0F2A3A;
+    --button-text: #6FD3FF;
+    --button-border: #6FD3FF;
+    --bar-bg: #103247;
+    --bar-line: #1F4C63;
+    --tab-text: #CFEFFC;
+
+    /* What an item is marked as: spam or block, not spam or allow, delete */
+    --spam: #C9444B;
+    --spam-text: #FFFFFF;
+    --ok: #5FD4FF;
+    --ok-text: #062B40;
+    --drop: #A9BDC9;
+    --drop-text: #0B1D29;
+    --seg-bg: #0B1D29;
+    --seg-border: #3D6478;
+    --seg-border-list: #3D6478;
+    --seg-text: #CFE0E8;
+
+    /* Mail lists */
+    --cat-spam-bg: #B93C44;
+    --cat-spam-text: #FFFFFF;
+    --th-bg: #173B4D;
+    --th-text: #DCEEF6;
+    --row-a: #0F2A3A;
+    --row-b: #123143;
+    --row-ok: #0D4A5C;
+    --row-drop: #0A1A24;
+    --row-drop-text: #7F97A5;
+    --row-line: #0B1D29;
+    --row-current: #1A465A;
+    --tile-ham-bg: #5FD4FF;
+    --tile-ham-text: #062B40;
+    --tile-zero-bg: #173B4D;
+    --tile-zero-text: #9FB6C3;
+
+    /* Message viewer */
+    --flag-bg: #143746;
+    --meter-track: #0A1E2A;
+    --meter-fill: #E0656B;
+    --meter-mark: #FFFFFF;
+    --paper: #F5F8FA;
+    --paper-text: #1A1A1A;
+    --paper-line: #1F4C63;
+    --paper-link: #0B5A8F;
+
+    /* Allow/block list */
+    --wb-a: #0F2A3A;
+    --wb-b: #123143;
+    --wb-line: #0B1D29;
+    --wb-th: #173B4D;
+    --wb-th-text: #DCEEF6;
+}
