@@ -18,6 +18,7 @@
 {/if}
 </div>
 {if $message}<div class="notice" role="status">{$message}</div>{/if}
+{if $row}{include file="mail_pages.tpl"}{/if}
 {form action="list-cache.php`$msid`cache_type=`$cache_type`" name="cache"}
 <section class="mail-list">
 <div class="mail-band">
@@ -86,7 +87,7 @@
 {/if}
 </section>
 {if $row}
-{if $pages.total > 1}<div class="mail-pages">{$links}</div>{/if}
+{include file="mail_pages.tpl"}
 <div class="confirm-bar">
 <div class="confirm-counts" data-needs-js aria-live="polite">
 <span>{$lang.text_on_this_page}</span>
