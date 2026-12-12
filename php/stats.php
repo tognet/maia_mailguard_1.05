@@ -151,6 +151,41 @@ if ($id > 0) {
     $smarty->assign("fp_pct", $fp_pct);
     $smarty->assign("fn_pct", $fn_pct);
 
+    // A Bayes database for each account ($sa_per_user_bayes in config.php):
+    // how far this user's own has learned, from the counts SpamAssassin keeps
+    // in bayes_vars. Not for the system-wide page or a domain's or the
+    // system's default account, which never have a database of their own.
+    $bayes_own_text = "";
+if ($enable_spam_filtering && !empty($sa_per_user_bayes) && $id > 0 && !is_a_domain_default_user($id)) {
+    $min_ham = (isset($bayes_min_ham_num) && intval($bayes_min_ham_num) > 0) ? intval($bayes_min_ham_num) : 200;
+    $min_spam = (isset($bayes_min_spam_num) && intval($bayes_min_spam_num) > 0) ? intval($bayes_min_spam_num) : 200;
+    $own_ham = 0;
+    $own_spam = 0;
+    $bayes_known = true;
+    try {
+        $sth = $dbh->prepare("SELECT ham_count, spam_count FROM bayes_vars WHERE username = ?");
+        $sth->execute(array("maia-user-" . intval($id)));
+        if ($row = $sth->fetch()) {
+            $own_ham = intval($row["ham_count"]);
+            $own_spam = intval($row["spam_count"]);
+        }
+        $sth->closeCursor();
+    } catch (Exception $e) {
+        // e.g. SpamAssassin's Bayes data is not kept in the Maia database
+        $bayes_known = false;
+    }
+    if ($bayes_known) {
+        if ($own_ham >= $min_ham && $own_spam >= $min_spam) {
+            $bayes_own_text = sprintf($lang['text_bayes_own_active'], $own_ham, $own_spam);
+        } else {
+            $bayes_own_text = sprintf($lang['text_bayes_own_learning'],
+                                      min($own_ham, $min_ham), $min_ham,
+                                      min($own_spam, $min_spam), $min_spam);
+        }
+    }
+}
+    $smarty->assign("bayes_own_text", $bayes_own_text);
+
     $data = array();
 if ($enable_spam_filtering && $enable_false_negative_management) {
     $data['suspected_ham'] = get_item_row($id, 'suspected_ham');

@@ -82,6 +82,15 @@
 </tr>
 </li>
 {/if}
+{if $bayes_own_text}
+<li>
+  <table>
+    <tr>
+    <td class="menuheader2" colspan="12" align="center">{$bayes_own_text}</td>
+    </tr>
+  </table>
+</li>
+{/if}
 {if !$is_a_visitor}
     {if $user_id > 0}
         <li>

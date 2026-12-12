@@ -133,7 +133,11 @@ mkdir -p  /var/lib/maia/tmp
 mkdir -p  /var/lib/maia/db
 mkdir -p  /var/lib/maia/scripts
 mkdir -p  /var/lib/maia/templates
-cp ${OS}/maiad /var/lib/maia/
+# maiad is installed owned by root, outside the maia user's home directory.
+# The link keeps the path it used to have working.
+mkdir -p /usr/local/sbin
+install -o root -g root -m 755 ${OS}/maiad /usr/local/sbin/maiad
+ln -sfn /usr/local/sbin/maiad /var/lib/maia/maiad
 cp -r ${OS}/maia_scripts/* /var/lib/maia/scripts/
 cp -r maia_templates/* /var/lib/maia/templates/
 chown -R maia:maia /var/lib/maia/db
@@ -150,6 +154,8 @@ yum install -y arj
 yum install -y cpio
 yum install -y lzop
 yum install -y pax
+# 7-Zip: maiad unpacks 7z, xz, lzma, zst and ISO files with it ($sevenzip)
+yum install -y 7zip || yum install -y p7zip p7zip-plugins || echo "7-Zip not found"
 
 # a handy tool for a quick check
 cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
@@ -295,7 +301,7 @@ echo
 
 echo 
 echo 	"at this point, a good sanity check would be to run"
-echo	" /var/lib/maia/scripts/configtest.pl" 
+echo	" su -s /bin/sh maia -c /var/lib/maia/scripts/configtest.pl" 
 echo 
 echo	"You may now need to edit firewall to allow http access"
 echo	"and set selinux to permissive to allow maia to operate"

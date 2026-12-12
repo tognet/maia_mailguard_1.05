@@ -324,6 +324,7 @@ function transfer_email_address_to_user($old_owner_id, $new_owner_id, $email)
         transfer_stats_to_user($old_owner_id, $new_owner_id);
            update_mail_stats($new_owner_id, "suspected_ham");
            update_mail_stats($new_owner_id, "suspected_spam");
+        move_user_bayes($old_owner_id, $new_owner_id);
         delete_user($old_owner_id);
     }
 }
@@ -1046,13 +1047,54 @@ function transfer_stats_to_user($old_owner_id, $new_owner_id)
 
 
     /*
+     * drop_rows_new_owner_has(): Before one user's rows in a table are
+     *                            handed to another, deletes those the other
+     *                            user already has a row for: the same
+     *                            message, the same sender on the
+     *                            allow/block list, the same domain. The
+     *                            table's primary key allows only one each,
+     *                            so handing them over as well would fail
+     *                            halfway through the merge. The new owner's
+     *                            row is the one kept.
+     */
+function drop_rows_new_owner_has($table, $owner_column, $key_column, $old_owner_id, $new_owner_id)
+{
+    global $dbh;
+
+    $sth = $dbh->prepare("SELECT " . $key_column . " FROM " . $table . " WHERE " . $owner_column . " = ?");
+    $sth->execute(array($new_owner_id));
+    $has = array();
+    while (($key = $sth->fetchColumn()) !== false) {
+        $has[(string) $key] = true;
+    }
+    $sth->closeCursor();
+    if (!$has) {
+        return;
+    }
+    $sth->execute(array($old_owner_id));
+    $shared = array();
+    while (($key = $sth->fetchColumn()) !== false) {
+        if (isset($has[(string) $key])) {
+            $shared[] = $key;
+        }
+    }
+    $sth->closeCursor();
+    $del = $dbh->prepare("DELETE FROM " . $table . " WHERE " . $owner_column . " = ? AND " . $key_column . " = ?");
+    foreach ($shared as $key) {
+        $del->execute(array($old_owner_id, $key));
+    }
+}
+
+
+    /*
      * transfer_domain_admin_to_user(): Transfer domain administration
      *                                  privileges from one user to another.
      */
 function transfer_domain_admin_to_user($old_owner_id, $new_owner_id)
 {
     global $dbh;
-    
+
+    drop_rows_new_owner_has("maia_domain_admins", "admin_id", "domain_id", $old_owner_id, $new_owner_id);
     $sth = $dbh->prepare("UPDATE maia_domain_admins SET admin_id = ? WHERE admin_id = ?");
     $sth->execute(array($new_owner_id, $old_owner_id));
 
@@ -1067,6 +1109,7 @@ function transfer_wblist_to_user($old_owner_id, $new_owner_id)
 {
     global $dbh;
 
+    drop_rows_new_owner_has("wblist", "rid", "sid", $old_owner_id, $new_owner_id);
     $sth = $dbh->prepare("UPDATE wblist SET rid = ? WHERE rid = ?");
     $sth->execute(array($new_owner_id, $old_owner_id));
 
@@ -1081,6 +1124,7 @@ function transfer_mail_to_user($old_owner_id, $new_owner_id)
 {
     global $dbh;
 
+    drop_rows_new_owner_has("maia_mail_recipients", "recipient_id", "mail_id", $old_owner_id, $new_owner_id);
     $sth = $dbh->prepare("UPDATE maia_mail_recipients SET recipient_id = ? WHERE recipient_id = ?");
     $sth->execute(array($new_owner_id, $old_owner_id));
 }
@@ -1110,11 +1154,99 @@ function delete_user($uid)
     // Delete the user's mail references
     delete_user_mail_references($uid);
 
+    // Delete the user's own Bayes database, if there is one
+    delete_user_bayes($uid);
+
     // Delete the user's record itself
     $sth = $dbh->prepare("DELETE FROM maia_users WHERE id = ?");
     $sth->execute(array($uid));
 
 }
+
+    /*
+    * delete_user_bayes(): Deletes the Bayes database SpamAssassin keeps
+    *                      for one user with $sa_per_user_bayes, named
+    *                      maia-user-<user id>. Done whatever
+    *                      $sa_per_user_bayes is now, since it may have been
+    *                      on before. If the Bayes tables cannot be read
+    *                      (SpamAssassin's Bayes data is kept elsewhere),
+    *                      nothing is done.
+    */
+function delete_user_bayes($uid)
+{
+    global $dbh;
+
+    try {
+        $sth = $dbh->prepare("SELECT id FROM bayes_vars WHERE username = ?");
+        if (!$sth || !$sth->execute(array("maia-user-" . intval($uid)))) {
+            return;
+        }
+        $ids = array();
+        while ($row = $sth->fetch()) {
+            $ids[] = intval($row["id"]);
+        }
+        $sth->closeCursor();
+        foreach ($ids as $bayes_id) {
+            foreach (array("bayes_token", "bayes_seen", "bayes_expire", "bayes_vars") as $table) {
+                $sth = $dbh->prepare("DELETE FROM " . $table . " WHERE id = ?");
+                if ($sth) {
+                    $sth->execute(array($bayes_id));
+                }
+            }
+        }
+    } catch (Exception $e) {
+        // no Bayes tables in the Maia database: nothing to delete
+    }
+}
+
+
+    /*
+    * move_user_bayes(): When one user is merged into another, the old
+    *                    user's Bayes database becomes the new user's if
+    *                    the new user has not learned anything of their
+    *                    own yet. Otherwise it is left for delete_user()
+    *                    to discard: the two cannot be added together.
+    */
+function move_user_bayes($old_uid, $new_uid)
+{
+    global $dbh;
+
+    $old_name = "maia-user-" . intval($old_uid);
+    $new_name = "maia-user-" . intval($new_uid);
+    if ($old_name == $new_name) {
+        return;
+    }
+    try {
+        $sth = $dbh->prepare("SELECT id, ham_count, spam_count FROM bayes_vars WHERE username = ?");
+        if (!$sth || !$sth->execute(array($old_name))) {
+            return;
+        }
+        $old_row = $sth->fetch();
+        $sth->closeCursor();
+        if (!$old_row) {
+            return;
+        }
+        if (!$sth->execute(array($new_name))) {
+            return;
+        }
+        $new_row = $sth->fetch();
+        $sth->closeCursor();
+        if ($new_row) {
+            if (intval($new_row["ham_count"]) > 0 || intval($new_row["spam_count"]) > 0) {
+                return;
+            }
+            // an empty database of the new user's own gives way
+            delete_user_bayes($new_uid);
+        }
+        $sth = $dbh->prepare("UPDATE bayes_vars SET username = ? WHERE id = ?");
+        if ($sth) {
+            $sth->execute(array($new_name, intval($old_row["id"])));
+        }
+    } catch (Exception $e) {
+        // no Bayes tables in the Maia database: nothing to move
+    }
+}
+
 
     /*
     * is_system_default_user(): Returns true if the given user
