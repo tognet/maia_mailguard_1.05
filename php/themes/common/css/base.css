@@ -386,8 +386,59 @@ html:has(.confirm-bar) { scroll-padding-bottom: 96px; }
 .confirm-note { color: var(--muted); }
 .confirm-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-left: auto; }
 
+/* The viewer. Where it has room, the page of the list the message is on
+   stands beside the message; otherwise the message is shown alone. This
+   goes by the width of the viewer itself; browsers without container
+   queries show the message alone. */
+.reader-box { container: reader / inline-size; }
+.reader { max-width: 1180px; margin: 0 auto; }
+.reader-list { display: none; }
+@container reader (min-width: 1040px) {
+    .reader { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); align-items: start; gap: 16px; max-width: none; }
+    .reader-list {
+        display: block;
+        position: sticky;
+        top: 12px;
+        max-height: calc(100vh - 24px);
+        overflow-y: auto;
+        border-radius: 8px;
+    }
+}
+.reader-list-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--cat-bg);
+    color: var(--cat-text);
+    font-size: 14px;
+    font-weight: 700;
+}
+.reader-list-head span + span { font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.reader-item {
+    display: block;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--row-line);
+    background: var(--row-a);
+    color: var(--text);
+    font-size: 13px;
+    text-decoration: none;
+}
+.reader-item:nth-of-type(even) { background: var(--row-b); }
+.reader-item:hover { color: var(--text); }
+.reader-item:hover .reader-item-subject { text-decoration: underline; }
+.reader-item[aria-current] { background: var(--row-current); box-shadow: inset 4px 0 0 var(--cat-bg); font-weight: 600; }
+.reader-item-top { display: flex; justify-content: space-between; gap: 10px; }
+.reader-item-date { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400; }
+.reader-item-subject { display: block; color: var(--link); font-size: 14px; }
+.mail-view-steps { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-right: auto; }
+.mail-view-steps span:last-child { font-weight: 400; font-variant-numeric: tabular-nums; }
+
 .mail-view { display: flex; flex-direction: column; gap: 14px; margin-bottom: 28px; }
-.mail-view-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; font-size: 14px; font-weight: 600; }
+.mail-view-nav { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; font-size: 14px; font-weight: 600; }
 .mail-subject { font-size: 22px; overflow-wrap: anywhere; }
 .mail-meta { display: flex; flex-direction: column; gap: 5px; font-size: 14px; }
 .mail-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
@@ -523,9 +574,11 @@ html:has(.confirm-bar) { scroll-padding-bottom: 96px; }
     .confirm-buttons .btn-primary { flex: 1; }
 
     .mail-view { padding: 14px; }
-    .mail-view-nav a { display: inline-flex; align-items: center; min-height: 44px; }
+    .mail-view-nav a, .mail-view-steps span { display: inline-flex; align-items: center; min-height: 44px; }
+    .mail-view-steps { width: 100%; }
     .mail-subject { font-size: 19px; }
     .mail-meta-name { width: 100%; font-size: 12px; }
+    .mail-meta-value { width: 100%; }
     .mail-meta-row .btn { min-height: 44px; flex: 1; }
     .mail-actions .btn { flex: 1 1 40%; min-height: 48px; }
     .rules .rule-name { width: 40%; }

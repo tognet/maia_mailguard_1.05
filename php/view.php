@@ -138,6 +138,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     include_once "cache.php";
 
     $cache= new MessageCache($cache_type,  $dbh, get_database_type($dbh), $smarty);
+    // Where the item stands in its list, before the action takes it out.
+    $place = $ajax ? false : $cache->place_in_list($euid, $id, get_user_value($euid, "items_per_page"));
     $message = $cache->confirm_cache($euid);
         
         
@@ -161,7 +163,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 exit;
     } else {
          $_SESSION['message'] = $message;
-         header("Location: list-cache.php" . $msid . "cache_type=" . $cache_type);
+         // On to the next message of the list; after its last one, back
+         // to the list. A message delivered again stays where it is, so
+         // the viewer stays on it.
+         if ($cache->confirmed_actions('resent') > 0) {
+             header("Location: view.php" . $msid . "id=" . $id . "&cache_type=" . $cache_type);
+         } elseif ($place && $place['next']) {
+             header("Location: view.php" . $msid . "id=" . $place['next'] . "&cache_type=" . $cache_type);
+         } else {
+             header("Location: list-cache.php" . $msid . "cache_type=" . $cache_type);
+         }
          exit;
     }
 } 
@@ -279,5 +290,10 @@ if ($row && $contents !== false) {
    // "message" holds the mail itself by now; a notice left for this page
    // (an address was added to the allow/block list) goes in "notice".
    $smarty->assign("notice", $page_notice);
+   // The message's place in its list: for Previous and Next, and the list
+   // beside the message.
+   include_once "cache.php";
+   $list = new MessageCache($cache_type, $dbh, get_database_type($dbh), $smarty);
+   $smarty->assign("place", $list->place_in_list($euid, $id, get_user_value($euid, "items_per_page")));
    $smarty->display("view.tpl");
 ?>

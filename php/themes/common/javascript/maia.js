@@ -192,6 +192,14 @@
             applyFilter();
         }
 
+        // ---- Mail viewer: the message being read is brought into view in
+        // the list beside it.
+        var readerList = document.querySelector(".reader-list");
+        var readerCurrent = readerList ? readerList.querySelector("[aria-current]") : null;
+        if (readerCurrent && readerList.scrollHeight > readerList.clientHeight) {
+            readerList.scrollTop = readerCurrent.offsetTop - readerList.clientHeight / 2 + readerCurrent.offsetHeight / 2;
+        }
+
         // ---- Login form: the difference between the server's clock and
         // this browser's, in seconds, sent along with the login.
         var forms = document.querySelectorAll("form[data-server-time]");

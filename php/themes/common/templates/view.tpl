@@ -1,10 +1,13 @@
 {* The mail viewer: one message from a mail list, with what can be done
-   with it. Each button acts at once and returns to the list. $ajax is
-   set when an older theme's list asks for the viewer as a fragment; this
-   template always gives a whole page. *}
+   with it. Each button acts at once and goes on to the next message of
+   the list. $place says where the message stands in its list (see
+   place_in_list() in cache.php): it gives Previous and Next and, where the
+   window has room, the list's page beside the message. $ajax is set when
+   an older theme's list asks for the viewer as a fragment; this template
+   always gives a whole page. *}
 {include file="page_head.tpl" current="quarantine"}
 {if $cache_type == 'spam'}{assign var="usual" value="spam"}{elseif $cache_type == 'ham'}{assign var="usual" value="ham"}{else}{assign var="usual" value="delete"}{/if}
-<main class="page mail-page" data-list="{$cache_type}">
+<main class="page mail-page{if !$error && $place} page-wide{/if}" data-list="{$cache_type}">
 <div class="mail-top">
 {include file="mail_tabs.tpl"}
 </div>
@@ -13,9 +16,32 @@
 <div class="notice" role="alert">{if $error == "error"}{$lang.error_unauthorized}{else}{$error}{/if}</div>
 <p><a href="list-cache.php{$msid}cache_type={$cache_type}">{$lang.link_back_to_list}</a></p>
 {else}
+<div class="reader-box">
+<div class="reader">
+{if $place}
+<aside class="reader-list">
+<div class="reader-list-head">
+<span>{foreach from=$lists item=list}{if $list.type == $cache_type}{$list.title}{/if}{/foreach}</span>
+<span>{$place.from}–{$place.to} {$lang.text_of} {$place.total}</span>
+</div>
+{foreach from=$place.rows item=item}
+<a class="reader-item" href="view.php{$msid}id={$item.id}&amp;cache_type={$cache_type}"{if $item.id == $id} aria-current="true"{/if}>
+<span class="reader-item-top"><span class="clip">{$item.sender_email|escape:'html':'UTF-8'}</span><span class="reader-item-date">{$item.received_date|truncate:16:"":true|substr:5|escape:'html':'UTF-8'}</span></span>
+<span class="reader-item-subject clip">{$item.subject}</span>
+</a>
+{/foreach}
+</aside>
+{/if}
 <article class="card mail-view">
 <div class="mail-view-nav">
-<a href="list-cache.php{$msid}cache_type={$cache_type}">{$lang.link_back_to_list}</a>
+{if $place}
+<span class="mail-view-steps">
+{if $place.previous}<a href="view.php{$msid}id={$place.previous}&amp;cache_type={$cache_type}" rel="prev">{$lang.link_prev}</a>{else}<span class="muted">{$lang.link_prev}</span>{/if}
+{if $place.next}<a href="view.php{$msid}id={$place.next}&amp;cache_type={$cache_type}" rel="next">{$lang.link_next}</a>{else}<span class="muted">{$lang.link_next}</span>{/if}
+<span class="muted">{$place.position} {$lang.text_of} {$place.total}</span>
+</span>
+{/if}
+<a href="list-cache.php{$msid}cache_type={$cache_type}{if $place && $place.page > 1}&amp;pageID={$place.page}{/if}">{$lang.link_back_to_list}</a>
 {if $raw}
 <a href="view.php{$msid}id={$id}&amp;cache_type={$cache_type}">{$lang.link_view_decoded}</a>
 {else}
@@ -103,6 +129,8 @@
 {if $raw}<div class="paper">{$message}</div>{else}{$message}{/if}
 </div>
 </article>
+</div>
+</div>
 {/if}
 </main>
 {include file="page_foot.tpl"}
