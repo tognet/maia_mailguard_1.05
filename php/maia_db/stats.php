@@ -294,6 +294,50 @@ function count_cache_items($euid)
 
 
     /*
+     * mail_list_types(): The names of the mail lists, as used in the
+     *                    cache_type parameter of list-cache.php and
+     *                    view.php.
+     */
+function mail_list_types()
+{
+    return array("ham", "spam", "virus", "attachment", "header");
+}
+
+
+    /*
+     * mail_lists(): Returns the mail lists to offer a user, in the order
+     *               they are shown. Each entry has the list's type (as in
+     *               mail_list_types()), its title and the number of items
+     *               the user has in it. A list is offered if its check is
+     *               switched on for the system, or it still holds items,
+     *               or it is the list being looked at ($current).
+     */
+function mail_lists($euid, $current = "")
+{
+    global $lang;
+
+    $counts = count_cache_items($euid);
+    $known = array(
+        "ham"        => array("H", "enable_spam_filtering", "header_suspected_ham"),
+        "spam"       => array("S", "enable_spam_filtering", "header_spam"),
+        "virus"      => array("V", "enable_virus_scanning", "header_viruses"),
+        "attachment" => array("F", "enable_banned_files_checking", "header_banned_files"),
+        "header"     => array("B", "enable_bad_header_checking", "header_bad_headers"),
+    );
+    $lists = array();
+    foreach ($known as $type => $list) {
+        $count = isset($counts[$list[0]]) ? (int) $counts[$list[0]]['count'] : 0;
+        if ($count > 0 || $type == $current || get_config_value($list[1]) == "Y") {
+            $lists[] = array("type"  => $type,
+                             "title" => isset($lang[$list[2]]) ? $lang[$list[2]] : $type,
+                             "count" => $count);
+        }
+    }
+    return $lists;
+}
+
+
+    /*
      * count_total_mail(): Returns the total number of mail items received
      *                     by the specified user, or by all users if $user_id == 0.
      */

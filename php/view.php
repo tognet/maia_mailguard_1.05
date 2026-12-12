@@ -106,11 +106,13 @@ if (isset($_GET['mail_id'])) {
     $id = intval($_GET["id"]);
 } else {
     header("Location: list-cache.php" . $msid . "cache_type=ham");
+    exit;
 }
-if (isset($_GET["cache_type"])) {
+if (isset($_GET["cache_type"]) && in_array(trim($_GET["cache_type"]), mail_list_types(), true)) {
     $cache_type = trim($_GET["cache_type"]);
 } else {
     header("Location: list-cache.php" . $msid . "cache_type=ham");
+    exit;
 }
 if (isset($_GET["type"])) {//DGM FIXME is this needed?
     $type = trim($_GET["type"]);
@@ -128,6 +130,9 @@ if (isset($_REQUEST['ajax']) && $_REQUEST['ajax'] == 'true') {
 } else {
     $ajax = false;
 }
+
+// What smarty.php took from the session to show once on this page.
+$page_notice = isset($message) ? $message : "";
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     include_once "cache.php";
@@ -157,6 +162,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     } else {
          $_SESSION['message'] = $message;
          header("Location: list-cache.php" . $msid . "cache_type=" . $cache_type);
+         exit;
     }
 } 
    
@@ -190,7 +196,7 @@ if ($raw) {
    //
 
 $sth = $dbh->prepare(
-    "SELECT maia_mail.contents, maia_mail.sender_email " .
+    "SELECT maia_mail.contents, maia_mail.sender_email, maia_mail.score " .
              "FROM maia_mail, maia_mail_recipients " .
              "WHERE maia_mail.id = maia_mail_recipients.mail_id " .
              "AND maia_mail.id = ? " .
@@ -205,6 +211,17 @@ if ($row && $contents !== false) {
     $sender_email = $row['sender_email'];
 
     $smarty->assign("spamreport_rows", display_spam_report($id));
+    $smarty->assign('sender_email', $sender_email);
+    $smarty->assign("show_smtp_sender", true);
+
+    // The score, and where it and the user's spam level fall on a
+    // scale of 0 to 10 (as percentages, for the score bar).
+    $score = is_numeric($row['score']) ? (float) $row['score'] : false;
+    $spam_level = get_user_spam_level($euid);
+    $smarty->assign("score", $score);
+    $smarty->assign("spam_level", $spam_level);
+    $smarty->assign("score_percent", $score === false ? 0 : max(0, min(100, round($score * 10))));
+    $smarty->assign("spam_level_percent", ($spam_level === false || $spam_level > 10) ? false : max(0, round($spam_level * 10)));
 
     if (!$raw) {
 
@@ -230,7 +247,15 @@ if ($row && $contents !== false) {
             unset($headers['content-type']);
         }
         $smarty->assign('headers', $headers);
-        $smarty->assign('sender_email', $sender_email);
+
+        // The SMTP sender is shown on its own line unless the From line
+        // already gives the same address.
+        $from_lines = isset($structure->headers['from']) ? (array) $structure->headers['from'] : array();
+        foreach ($from_lines as $from_line) {
+            if ($sender_email != "" && stripos($from_line, $sender_email) !== false) {
+                $smarty->assign("show_smtp_sender", false);
+            }
+        }
 
 
     } else {
@@ -250,5 +275,9 @@ if ($row && $contents !== false) {
    $smarty->assign("return_route", "view.php"); // depreciated, needed for legacy support in viewmail.tpl.
    $smarty->assign("ajax", $ajax);
    $smarty->assign("actionlang", response_text($cache_type));
+   $smarty->assign("lists", mail_lists($euid, $cache_type));
+   // "message" holds the mail itself by now; a notice left for this page
+   // (an address was added to the allow/block list) goes in "notice".
+   $smarty->assign("notice", $page_notice);
    $smarty->display("view.tpl");
 ?>

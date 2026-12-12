@@ -86,4 +86,18 @@
 
     // Error messages
     $lang['error_unauthorized'] =  "Vous n'avez pas les droits n&eacute;cessaires &agrave; l'affichage de ce message.";
+
+    // The mail viewer in the redesigned themes
+    $lang['link_back_to_list'] = "Back to the list";
+    $lang['header_why_flagged'] = "Why was this flagged?";
+    $lang['header_how_scored'] = "How this message scored";
+    $lang['text_your_spam_level'] = "Your limit for spam is %s.";
+    $lang['link_more_rules'] = "Show %d more rules";
+
+    // Not translated yet
+    $lang['link_blacklist'] = 'Block this address';
+    $lang['link_whitelist'] = 'Allow this address';
+    $lang['link_toggle_header'] = "Toggle Header Detail";
+    $lang['text_smtp_sender'] = "SMTP sender";
+
 ?>
