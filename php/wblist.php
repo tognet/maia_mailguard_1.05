@@ -85,71 +85,66 @@
     require_once "./locale/$display_language/wblist.php";
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    switch ($_REQUEST['action']) {
-    case 'addallow';
-        $result = add_address_to_wb_list($euid, $_REQUEST['newaddr'], 'W');
-        break;
-    case 'addblock';
-        $result = add_address_to_wb_list($euid, $_REQUEST['newaddr'], 'B');
-        break;
-    case 'block';
-        $result = set_wb_status($euid, $_REQUEST['id'], 'B');
-        $actiontext = $lang['text_allow_address'];
-        break;
-    case 'allow';
-        $result = set_wb_status($euid, $_REQUEST['id'], 'W');
-        $actiontext = $lang['text_block_address'];
-        break;
-    case 'remove';
-        $result = delete_wb_entry($euid, $_REQUEST['id']);
-        $actiontext = $lang['text_remove_rule'];
-        break;
-    }
-    if (isset($_REQUEST['ajax']) && $_REQUEST['ajax'] == 'true') {
-        ?>
-          $('#viewmessage').html('<div class="messagebox"><?php echo htmlspecialchars($lang[$result]); ?></div>');
-          $('#viewmessage div').effect("highlight", {
-                     color: "#FFD324"
-                 },
-                 2000);
-            <?php
-            if ($_REQUEST['id']) {
-                $id = $_REQUEST['id'];
-                if ($_REQUEST['action'] == 'remove') {
-                    ?>
-                  if ($('#wb<?php echo $id; ?>').size() > 0) {
-                    $('#wb<?php echo $id; ?>').remove();
-                  }
-                    <?php
-                } else {
-                    ?>
-                  if ($('#wb<?php echo $id; ?>').size() > 0) {
-                    $('#wb<?php echo $id; ?> span.wbball').toggleClass('wbBball').toggleClass('wbWball');
-                    $('#wb<?php echo $id; ?> span.actionicon').toggleClass('wballow').toggleClass('wbblock');
-                    $('#wb<?php echo $id; ?> span.actiontext').html("<?php echo $actiontext; ?>");
-                    $('#wb<?php echo $id; ?> a.wb_action').attr('href', "wblist.php?action=allow&id=<?php echo $id ?>&ajax=true")
-                  }
-                    <?php
-                }
-            }
-            exit;
-    } else {
-        $_SESSION["message"] = $lang[$result];
-        // Added from the mail viewer: go back to that message.
-        if (isset($_POST['view_id']) && isset($_POST['view_type'])
-            && ctype_digit((string) $_POST['view_id'])
-            && in_array($_POST['view_type'], mail_list_types(), true)
-        ) {
-            header("Location: view.php{$msid}id=" . $_POST['view_id'] . "&cache_type=" . $_POST['view_type']);
-            exit;
+    // What to do comes as "action" (with "newaddr" for a new rule: the
+    // form on this page and the one in the mail viewer), or as the name
+    // of the button pressed in a rule's row, whose value is the rule's
+    // address id. "action" and "id" are also read from the address the
+    // form was posted to, where older templates put them.
+    $action = '';
+    $id = '';
+    foreach (array($_GET, $_POST) as $given) {
+        if (isset($given['action']) && is_string($given['action'])) {
+            $action = $given['action'];
         }
-        header("Location: wblist.php{$sid}");
+        if (isset($given['id']) && is_string($given['id'])) {
+            $id = $given['id'];
+        }
+    }
+    foreach (array('allow', 'block', 'remove') as $button) {
+        if ($action == '' && isset($_POST[$button]) && is_string($_POST[$button])) {
+            $action = $button;
+            $id = $_POST[$button];
+        }
+    }
+    $newaddr = isset($_POST['newaddr']) && is_string($_POST['newaddr']) ? trim($_POST['newaddr']) : '';
+    $result = 'text_wblist_error';
+    $changed_id = '';
+
+    if ($action == 'choose') {
+        // Enter was pressed in the address field: nothing says whether to
+        // allow or to block. Ask, and keep what was typed.
+        $result = ($newaddr == '') ? 'text_enter_address' : 'text_submit_by_click';
+        $_SESSION['wb_newaddr'] = $newaddr;
+    } elseif ($action == 'addallow' || $action == 'addblock') {
+        if ($newaddr == '') {
+            $result = 'text_enter_address';
+        } else {
+            $result = add_address_to_wb_list($euid, $newaddr, $action == 'addallow' ? 'W' : 'B');
+        }
+    } elseif (ctype_digit($id)) {
+        if ($action == 'allow') {
+            $result = set_wb_status($euid, $id, 'W');
+            $changed_id = $id;
+        } elseif ($action == 'block') {
+            $result = set_wb_status($euid, $id, 'B');
+            $changed_id = $id;
+        } elseif ($action == 'remove') {
+            $result = delete_wb_entry($euid, $id);
+        }
+    }
+
+    $_SESSION["message"] = $lang[$result];
+    // Added from the mail viewer: go back to that message.
+    if (isset($_POST['view_id']) && isset($_POST['view_type'])
+        && ctype_digit((string) $_POST['view_id'])
+        && in_array($_POST['view_type'], mail_list_types(), true)
+    ) {
+        header("Location: view.php{$msid}id=" . $_POST['view_id'] . "&cache_type=" . $_POST['view_type']);
         exit;
     }
-} else {
-    if (isset($_REQUEST['action'])) {
-        $message = $lang['text_activate_javascript'];
-    }
+    // Back to the list, at the rule that was changed.
+    header("Location: wblist.php{$sid}" . ($changed_id != '' ? "#wb" . $changed_id : ""));
+    exit;
 }
 
     $rows = get_user_wb_rows($dbh, $euid);
@@ -158,11 +153,31 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     $system_rows = get_system_wb_rows($dbh);
 
+    $allowed = 0;
+    foreach ($rows as $row) {
+        if ($row['type'] == 'W') {
+            $allowed++;
+        }
+    }
+    // The domain is named beside its rules only when the account has
+    // addresses in more than one.
+    $domains = array();
+    foreach ($domain_rows as $row) {
+        $domains[$row['domain']] = true;
+    }
+
+    $newaddr = isset($_SESSION['wb_newaddr']) && is_string($_SESSION['wb_newaddr']) ? $_SESSION['wb_newaddr'] : '';
+    unset($_SESSION['wb_newaddr']);
+
     require_once "smarty.php";
+    $smarty->assign("newaddr", $newaddr);
     $smarty->assign("show_user_table", count($rows) > 0 ? true : false);
     $smarty->assign("rows", $rows);
+    $smarty->assign("allowed_count", $allowed);
+    $smarty->assign("blocked_count", count($rows) - $allowed);
     $smarty->assign("show_domain_table", count($domain_rows) > 0 ? (! is_a_domain_default_user($euid)) : false);
     $smarty->assign("domain_rows", $domain_rows);
+    $smarty->assign("show_domain_column", count($domains) > 1);
     $smarty->assign("show_system_table", count($system_rows) > 0 ? (! is_system_default_user($euid)) : false);
     $smarty->assign("system_rows", $system_rows);
     $smarty->display("wblist.tpl");

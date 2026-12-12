@@ -200,6 +200,169 @@
             readerList.scrollTop = readerCurrent.offsetTop - readerList.clientHeight / 2 + readerCurrent.offsetHeight / 2;
         }
 
+        // ---- Allow/Block list: the account's rules can be searched, shown
+        // by kind, and a long list opens a step at a time. All of it is
+        // done here in the page; without the script every rule is shown.
+        var wbList = document.querySelector("[data-wb-list]");
+        if (wbList && wbList.querySelector("tbody")) {
+            var wbRows = wbList.querySelectorAll("tbody tr");
+            var wbFind = wbList.querySelector("[data-wb-find]");
+            var wbKinds = wbList.querySelectorAll("input[name=wbshow]");
+            var wbMore = wbList.querySelector("[data-wb-more]");
+            var wbCount = wbList.querySelector("[data-wb-count]");
+            var wbNoMatch = wbList.querySelector("[data-wb-nomatch]");
+            var wbShowing = wbList.getAttribute("data-wb-showing") || "";
+            var wbStep = parseInt(wbList.getAttribute("data-wb-step"), 10) || 50;
+            var wbLimit = wbStep;
+            var wbKind = function () {
+                for (var i = 0; i < wbKinds.length; i++) {
+                    if (wbKinds[i].checked) {
+                        return wbKinds[i].value;
+                    }
+                }
+                return "all";
+            };
+            var wbApply = function () {
+                var words = wbFind ? wbFind.value.replace(/^\s+|\s+$/g, "").toLowerCase() : "";
+                var kind = wbKind();
+                var matched = 0;
+                var shown = 0;
+                for (var i = 0; i < wbRows.length; i++) {
+                    var address = wbRows[i].cells[0].textContent.toLowerCase();
+                    var match = (kind === "all" || wbRows[i].getAttribute("data-rule") === kind)
+                        && (words === "" || address.indexOf(words) !== -1);
+                    if (match) {
+                        matched++;
+                    }
+                    var show = match && matched <= wbLimit;
+                    wbRows[i].hidden = !show;
+                    if (show) {
+                        shown++;
+                        wbRows[i].setAttribute("data-stripe", shown % 2 ? "a" : "b");
+                    }
+                }
+                if (wbMore) {
+                    wbMore.hidden = shown >= matched;
+                }
+                if (wbCount) {
+                    wbCount.textContent = wbShowing.replace("%1$d", shown).replace("%2$d", matched);
+                }
+                if (wbNoMatch) {
+                    wbNoMatch.hidden = matched !== 0;
+                }
+            };
+            // What was being looked at is kept over a change to a rule,
+            // which loads the page again, and only over that.
+            var wbSaved = null;
+            try {
+                wbSaved = JSON.parse(window.sessionStorage.getItem("maia-wb") || "null");
+                window.sessionStorage.removeItem("maia-wb");
+            } catch (e) {
+                wbSaved = null;
+            }
+            if (wbSaved && typeof wbSaved === "object") {
+                if (wbFind && typeof wbSaved.find === "string") {
+                    wbFind.value = wbSaved.find;
+                }
+                for (var k = 0; k < wbKinds.length; k++) {
+                    wbKinds[k].checked = wbKinds[k].value === wbSaved.kind;
+                }
+                if (wbKind() !== wbSaved.kind && wbKinds.length) {
+                    wbKinds[0].checked = true;
+                }
+                if (wbSaved.limit > wbStep) {
+                    wbLimit = wbSaved.limit;
+                }
+            }
+            wbApply();
+            // The rule just changed stays in view: if it no longer fits the
+            // kind being shown, all kinds are shown; then, if need be, the
+            // search is dropped and the whole list opened.
+            var wbTarget = window.location.hash ? document.getElementById(window.location.hash.slice(1)) : null;
+            if (wbTarget && wbList.contains(wbTarget)) {
+                if (wbTarget.hidden && wbKinds.length) {
+                    wbKinds[0].checked = true;
+                    wbApply();
+                }
+                if (wbTarget.hidden && wbFind) {
+                    wbFind.value = "";
+                    wbApply();
+                }
+                if (wbTarget.hidden) {
+                    wbLimit = wbRows.length;
+                    wbApply();
+                }
+            }
+            if (wbSaved && typeof wbSaved.y === "number") {
+                window.scrollTo(0, wbSaved.y);
+            }
+            if (wbFind) {
+                wbFind.addEventListener("input", function () {
+                    wbLimit = wbStep;
+                    wbApply();
+                });
+            }
+            for (var j = 0; j < wbKinds.length; j++) {
+                wbKinds[j].addEventListener("change", function () {
+                    wbLimit = wbStep;
+                    wbApply();
+                });
+            }
+            if (wbMore) {
+                wbMore.querySelector("button").addEventListener("click", function () {
+                    wbLimit += wbStep;
+                    wbApply();
+                });
+            }
+            var wbForm = wbList.querySelector("form");
+            if (wbForm) {
+                wbForm.addEventListener("submit", function () {
+                    try {
+                        window.sessionStorage.setItem("maia-wb", JSON.stringify({
+                            find: wbFind ? wbFind.value : "",
+                            kind: wbKind(),
+                            limit: wbLimit,
+                            y: window.scrollY
+                        }));
+                    } catch (e) {
+                        // No storage: the page simply starts from the top.
+                    }
+                });
+            }
+            window.addEventListener("pageshow", function (event) {
+                if (event.persisted) {
+                    wbApply();
+                }
+            });
+        }
+
+        // ---- Allow/Block list: the administrators' rules show their first
+        // few, with a button for the rest.
+        var wbShort = document.querySelectorAll("table[data-wb-first]");
+        for (var t = 0; t < wbShort.length; t++) {
+            (function (table) {
+                var first = parseInt(table.getAttribute("data-wb-first"), 10) || 8;
+                var rows = table.querySelectorAll("tbody tr");
+                if (rows.length <= first) {
+                    return;
+                }
+                for (var i = first; i < rows.length; i++) {
+                    rows[i].hidden = true;
+                }
+                var button = document.createElement("button");
+                button.type = "button";
+                button.className = "link-button";
+                button.textContent = table.getAttribute("data-wb-all") || "";
+                button.addEventListener("click", function () {
+                    for (var i = 0; i < rows.length; i++) {
+                        rows[i].hidden = false;
+                    }
+                    button.parentNode.removeChild(button);
+                });
+                table.parentNode.insertBefore(button, table.nextSibling);
+            })(wbShort[t]);
+        }
+
         // ---- Login form: the difference between the server's clock and
         // this browser's, in seconds, sent along with the login.
         var forms = document.querySelectorAll("form[data-server-time]");
