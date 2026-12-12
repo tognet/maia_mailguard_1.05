@@ -288,7 +288,6 @@ $schema = array(
                 '3' => array( 
                     array( 'action' => 'add_data', 'params' => array('table' => 'maia_themes', 'params' => array('id' => 1, "name" => "Maia Blue", "path" => "default"))),
                     array( 'action' => 'add_data', 'params' => array('table' => 'maia_themes', 'params' => array('id' => 2, "name" => "Mild Brown", "path" => "test1"))),
-                    array( 'action' => 'add_data', 'params' => array('table' => 'maia_themes', 'params' => array('id' => 3, "name" => "DGM", "path" => "dgm"))),
                 ),
             ),
         ),                
