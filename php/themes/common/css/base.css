@@ -362,7 +362,10 @@ html:not([data-mode]) [data-needs-js] { display: none; }
     .mail-table tbody tr:has(input:checked) td { background: none; }
 }
 
-.mail-pages { text-align: center; font-size: 14px; }
+.mail-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; font-size: 14px; }
+.mail-pages-range { margin-right: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mail-pages a, .mail-pages b { min-width: 30px; padding: 3px 8px; border-radius: 6px; text-align: center; }
+.mail-pages b { background: var(--cat-bg); color: var(--cat-text); }
 
 .confirm-bar {
     position: sticky;
@@ -511,6 +514,8 @@ html:has(.confirm-bar) { scroll-padding-bottom: 96px; }
     .mail-filter input { flex: 1; width: auto; min-height: 44px; }
     .mail-band-tools button { min-height: 36px; padding: 4px 12px; }
     html:has(.confirm-bar) { scroll-padding-bottom: 130px; }
+    .mail-pages { justify-content: center; }
+    .mail-pages a, .mail-pages b { min-width: 44px; padding: 11px 8px; }
     .confirm-bar { margin: auto -14px 0; padding: 8px 12px 12px; }
     .confirm-counts { width: 100%; justify-content: center; font-size: 14px; }
     .confirm-buttons { width: 100%; }

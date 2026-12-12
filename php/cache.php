@@ -596,10 +596,18 @@ class MessageCache
               $this->smarty->assign("maxid", $maxid);
 
               $this->smarty->assign("links", $paged_data['links']);
+              // which of the list's items this page shows: "51-100 of 163"
+              $this->smarty->assign("page_from", $paged_data['from']);
+              $this->smarty->assign("page_to", $paged_data['to']);
+              $this->smarty->assign("page_total", $paged_data['totalItems']);
         } else {
-            $_SESSION["message"] = $message;
-            header("Location: welcome.php" . $sid);
-            exit;
+            // Nothing in this list. The page is shown all the same, saying
+            // so: its tabs are the way to the other lists.
+            $nothing_to_show = true;
+            $this->smarty->assign("need_to", false);
+            $this->smarty->assign("row", array());
+            $this->smarty->assign("pages", array('current' => 1, 'total' => 1));
+            $this->smarty->assign("links", '');
         } 
         $this->smarty->assign("nothing_to_show", $nothing_to_show);   
         $this->smarty->display("list-cache.tpl");
