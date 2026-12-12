@@ -89,7 +89,6 @@
     </td>
 </tr>
 {elseif $use_logo}
-<tr><td class="topbanner3" align="center" height="30" colspan="{$cols}">{$lang.text_version} {$MAIA_VERSION}</td></tr>
 <tr><td class="topbanner4" align="center" colspan="{$cols}">&nbsp;</td></tr>
 {/if}
 

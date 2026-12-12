@@ -49,8 +49,8 @@
 {include file="mode_switch.tpl"}
 {if $showmenu && !$is_a_visitor}
 <a class="logout" href="logout.php{$msid}">{if $use_icons}{include file="icon.tpl" name="logout"}{/if}{$lang.menu_logout}</a>
-{/if}
 <div class="app-version">{$lang.text_version} {$MAIA_VERSION}</div>
+{/if}
 </div>
 </header>
 <div class="app-body">

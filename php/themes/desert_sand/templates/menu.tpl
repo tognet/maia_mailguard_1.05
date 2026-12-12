@@ -103,5 +103,7 @@
   {/if}
 </ul>
 <br>
+{if $showmenu && !$is_a_visitor}
 <p class="topbanner3">{$lang.text_version}</p>
 <p class="topbanner4">{$MAIA_VERSION}</p>
+{/if}
