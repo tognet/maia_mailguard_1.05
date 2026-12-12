@@ -209,19 +209,17 @@ $LOGFILE = "/var/log/maia/maiad.log";
 # BerkeleyDB/libdb ($enable_db)
 #   * Set to 1 to enable the use of BerkeleyDB features, 0 to disable
 #   * If enabled, stores data for optional SNMP agents and nanny utility
-#   * Required for the optional Message-ID cache feature
 
 $enable_db = 1;
 
 
-# Message-ID cache ($enable_global_cache)
-#   * Set to 1 to enable the Message-ID cache feature, 0 to disable
-#   * Uses BerkeleyDB/libdb to store a temporary cache of Message-ID
-#       headers, to avoid unnecessary scanning of duplicate messages.
-#   * Mainly useful for sites hosting mailing lists
-#   * Only used when $enable_db = 1
+# Result cache ($enable_global_cache)
+#   * No longer used: maiad checks every message on its own and does
+#       not reuse the results of earlier checks.
+#   * The setting is still accepted, so existing configuration files
+#       keep working, but it has no effect.  $enable_db works without it.
 
-$enable_global_cache = 1;
+$enable_global_cache = 0;
 
 
 ###########################################################################
@@ -244,6 +242,11 @@ $path = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/usr/bin:/bin';
 #   * Multiple options can be supplied, tried in order,
 #       e.g. ['arj', 'unarj']
 #   * Comment out or delete tools which are not available
+#   * tar, cpio and rpm archives are unpacked with $pax only. $cpio is no
+#       longer used for unpacking: cpio can be made to write outside of
+#       the directory it unpacks into (CVE-2015-1197). Without pax, tar
+#       archives are read with Archive::Tar, and cpio and rpm archives
+#       are passed to the virus scanner packed.
 
 $file        = '/usr/bin/file';   # file(1) utility; use recent versions
 $gzip        = 'gzip';
@@ -263,6 +266,16 @@ $ar          = 'ar';
 $dspam       = 'dspam';
 $pax         = 'pax';
 $ripole      = 'ripole';
+
+# 7-Zip ($sevenzip)
+#   * The only unpacker for 7z, xz, lzma, zst and ISO files
+#   * Tried first on ZIP and LHA archives
+#   * Steps in for bzip2, compress, cab, arj, cpio, deb, rar and rpm files
+#       when the tool listed for them above is not installed
+#   * 7zz and 7z read all of these types, 7za and 7zr only some of them
+#   * Comment out to do without 7-Zip
+
+$sevenzip    = ['7zz', '7z', '7za', '7zr'];
 
 
 # Maximum archive nesting level ($MAXLEVELS)
@@ -341,6 +354,36 @@ $sa_local_tests_only = 0;
 #       waiting indefinitely for a network service to respond.
 
 $sa_timeout = 60;
+
+# A Bayes database for each account? ($sa_per_user_bayes)
+#   * Set to 1 to let every Maia account have a Bayes database of its
+#       own, next to the site-wide one, 0 otherwise.
+#   * Mail for an address that belongs to an account is then scanned with
+#       that account's database, once SpamAssassin would use it (by
+#       default 200 spam and 200 ham learned). Until then, and for
+#       addresses covered only by a domain's or the system's default
+#       account, the site-wide database is used.
+#   * A message whose recipients need different databases is scanned
+#       once for each, and stored once for each.
+#   * What SpamAssassin learns by itself from very clear spam and ham
+#       (bayes_auto_learn) goes into both the site-wide database and the
+#       databases of the accounts the message is for, which is how an
+#       account's database gets started.
+#   * Needs SpamAssassin's Bayes database in SQL. The user name in
+#       bayes_sql_override_username stays the site-wide database's name.
+#       If sender reputation (TxRep or AWL) is kept in SQL too,
+#       user_awl_sql_override_username has to be set.
+#   * If this cannot be used with your SpamAssassin settings, maiad says
+#       why in its log at startup and uses the site-wide database only.
+
+$sa_per_user_bayes = 0;
+
+# Most SpamAssassin runs for one message ($sa_per_user_bayes_max_runs)
+#   * Only with $sa_per_user_bayes. A message that would need more runs
+#       than this is scanned once, with the site-wide database, for all
+#       of its recipients.
+
+$sa_per_user_bayes_max_runs = 3;
 
 
 ###########################################################################

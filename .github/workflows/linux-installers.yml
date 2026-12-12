@@ -1,0 +1,81 @@
+name: linux-installers
+
+# Installs Maia Mailguard on a fresh Debian 12, Debian 13, Ubuntu 24.04 and
+# Rocky Linux 9 with the installer for each, unattended, and sends mail
+# through it: clean, spam, and the EICAR test file plain and in ZIP and 7z
+# archives. See tests/linux/install-and-test.sh.
+#
+# Each system is a container of the distribution's own image with systemd
+# running in it, as on a real host (tests/linux/start-system.sh).
+#
+# Only changes to the Linux installers and the files they install from start
+# it: pull requests into maiad-hardening and pushes to it. A run started by
+# hand tests one installer, or all.
+on:
+  pull_request:
+    branches: [maiad-hardening]
+    paths:
+      - 'installers/debian-12.sh'
+      - 'installers/debian-13.sh'
+      - 'installers/ubuntu-24.sh'
+      - 'installers/rocky-9.sh'
+      - 'linux/scripts/**'
+      - 'linux/extras/**'
+      - 'linux/etc/**'
+      - 'linux/cfg_tpl/**'
+      - 'tests/linux/**'
+      - '.github/workflows/linux-installers.yml'
+  push:
+    branches: [maiad-hardening]
+    paths:
+      - 'installers/debian-12.sh'
+      - 'installers/debian-13.sh'
+      - 'installers/ubuntu-24.sh'
+      - 'installers/rocky-9.sh'
+      - 'linux/scripts/**'
+      - 'linux/extras/**'
+      - 'linux/etc/**'
+      - 'linux/cfg_tpl/**'
+      - 'tests/linux/**'
+      - '.github/workflows/linux-installers.yml'
+  workflow_dispatch:
+    inputs:
+      installer:
+        description: Installer to test
+        type: choice
+        options: ['all', 'debian-12', 'debian-13', 'ubuntu-24', 'rocky-9']
+        default: 'all'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: ${{ matrix.installer }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # A run started by hand tests only the installer chosen for it,
+        # unless that is "all".
+        installer: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.installer != 'all') && format('["{0}"]', inputs.installer) || '["debian-12", "debian-13", "ubuntu-24", "rocky-9"]') }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: A fresh system for installers/${{ matrix.installer }}.sh, with systemd
+        run: |
+          case "${{ matrix.installer }}" in
+            debian-12) image=debian:12 ;;
+            debian-13) image=debian:13 ;;
+            ubuntu-24) image=ubuntu:24.04 ;;
+            rocky-9)   image=rockylinux/rockylinux:9 ;;
+          esac
+          bash tests/linux/start-system.sh "$image"
+
+      - name: Install with installers/${{ matrix.installer }}.sh, then send mail through it
+        run: docker exec -w /root/maia maia-test bash tests/linux/install-and-test.sh "${{ matrix.installer }}"

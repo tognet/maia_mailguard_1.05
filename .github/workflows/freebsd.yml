@@ -1,0 +1,96 @@
+name: freebsd
+
+# Installs Maia Mailguard on a fresh FreeBSD with the installer for that
+# release, unattended, and sends mail through it: clean, spam, and the EICAR
+# test file plain and in ZIP, RAR and 7z archives.
+#
+# GitHub has no FreeBSD runners. The vmactions/freebsd-vm action starts a
+# FreeBSD virtual machine on the Linux runner and runs the commands in it.
+#
+# Pull requests into maiad-hardening and pushes to it test FreeBSD 15.1.
+# Pull requests into other branches start nothing. FreeBSD 14 has the same
+# ports and packages, so it is tested only by a run started by hand: that
+# tests one release, 15.1 unless another is chosen, or all.
+on:
+  pull_request:
+    branches: [maiad-hardening]
+    paths:
+      - 'freebsd/**'
+      - 'installers/freebsd-*.sh'
+      - 'files/**'
+      - 'maia_scripts/**'
+      - 'maia_templates/**'
+      - 'php/**'
+      - 'tests/freebsd/**'
+      - '.github/workflows/freebsd.yml'
+  push:
+    branches: [maiad-hardening]
+    paths:
+      - 'freebsd/**'
+      - 'installers/freebsd-*.sh'
+      - 'files/**'
+      - 'maia_scripts/**'
+      - 'maia_templates/**'
+      - 'php/**'
+      - 'tests/freebsd/**'
+      - '.github/workflows/freebsd.yml'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: FreeBSD release to test on
+        type: choice
+        options: ['15.1', '14', 'all']
+        default: '15.1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freebsd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: FreeBSD ${{ matrix.release }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        # "14" is the newest 14.x the action has. A run started by hand
+        # tests the release chosen for it, or both for "all"; every other
+        # run tests 15.1.
+        release: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["15.1"]' || (inputs.release == 'all' && '["15.1", "14"]' || format('["{0}"]', inputs.release))) }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # qemu for the virtual machine. vmactions/freebsd-vm installs qemu-utils,
+      # qemu-system-x86 and ovmf from the runner's own package index, which can
+      # name versions Ubuntu's mirrors no longer have: the install then fails
+      # with 404, and so does its retry. Installed here first, from a fresh
+      # index and with a few tries, they are there when it looks. (As in
+      # tognet/maiamailguard-docker's FreeBSD workflows.)
+      - name: qemu for the virtual machine
+        run: |
+          for attempt in 1 2 3; do
+            # An error from one of the runner's other sources (Microsoft's
+            # has answered 403) makes apt-get update fail, though Ubuntu's
+            # lists are fresh: the install below is what counts.
+            sudo apt-get update -q || echo "apt-get update reported an error; installing all the same"
+            if sudo apt-get install -y -q --no-install-recommends qemu-utils qemu-system-x86 ovmf; then
+              exit 0
+            fi
+            echo "qemu could not be installed (attempt $attempt of 3)"
+            sleep 30
+          done
+          exit 1
+
+      - name: Install on a fresh FreeBSD, then send mail through it
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: ${{ matrix.release }}
+          copyback: false
+          prepare: |
+            pkg install -y python3
+          run: |
+            sh tests/freebsd/install-and-test.sh

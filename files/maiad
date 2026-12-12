@@ -93,12 +93,10 @@
 #  Amavis::Unpackers::Validity
 #  Amavis::Unpackers::MIME
 #  Amavis::Notify
-#  Amavis::Cache
 #  Amavis
 #optionally compiled-in packages: ---------------------------------------------
 #  Amavis::DB::SNMP
 #  Amavis::DB
-#  Amavis::Cache
 #  Amavis::Lookup::SQLfield
 #  Amavis::Lookup::SQL
 #  Amavis::Lookup::LDAP
@@ -286,10 +284,12 @@ BEGIN {
     'unpack' => [qw(
       $file $arc $gzip $bzip2 $lzop $lha $unarj $uncompress $unfreeze
       $unrar $zoo $pax $cpio $ar $rpm2cpio $cabextract $ripole
+      $sevenzip
     )],
     'sa' => [qw(
       $helpers_home $dspam
       $sa_local_tests_only $sa_auto_whitelist $sa_timeout $sa_debug
+      $sa_per_user_bayes $sa_per_user_bayes_max_runs
     )],
     'platform' => [qw(
       $can_truncate $unicode_aware $eol $encryption_key
@@ -447,24 +447,21 @@ $allow_preserving_evidence = 0;
 # it makes no difference as file truncation will not be used.
 $can_truncate = 1;
 
-# expiration time of cached results: time to live in seconds
-# (how long the result of a virus/spam test remains valid)
-$virus_check_negative_ttl=  3*60; # time to remember that mail was not infected
-$virus_check_positive_ttl= 30*60; # time to remember that mail was infected
-$spam_check_negative_ttl = 30*60; # time to remember that mail was not spam
-$spam_check_positive_ttl = 30*60; # time to remember that mail was spam
-#
-# NOTE:
-#   Cache size will be determined by the largest of the $*_ttl values.
-#   Depending on the mail rate, the cache database may grow quite large.
-#   Reasonable compromise for the max value is 15 minutes to 2 hours.
+# Results of earlier checks are not reused: every message is checked on its
+# own. These settings of the former result cache have no effect; they remain
+# as names so that a maiad.conf which sets them still loads.
+$virus_check_negative_ttl=  3*60;
+$virus_check_positive_ttl= 30*60;
+$spam_check_negative_ttl = 30*60;
+$spam_check_positive_ttl = 30*60;
 
 # Customizable notification messages, logging
 
 $SYSLOG_LEVEL = 'mail.debug';
 
 $enable_db = 0;           # load optional modules Amavis::DB & Amavis::DB::SNMP
-$enable_global_cache = 0; # enable use of bdb-based Amavis::Cache
+$enable_global_cache = 0; # no effect: there is no result cache any more;
+                          # still accepted so that existing configs load
 
 # Where to find SQL server(s) and database to support SQL lookups?
 # A list of triples: (dsn,user,passw). Specify more than one
@@ -592,6 +589,8 @@ $sa_spam_level_char = '*';  # character to be used in X-Spam-Level bar;
 $sa_local_tests_only = 0;
 $sa_debug = 0;
 $sa_timeout = 30;           # timeout in seconds for a call to SpamAssassin
+$sa_per_user_bayes = 0;     # a Bayes database for each Maia account?
+$sa_per_user_bayes_max_runs = 3;  # most SpamAssassin runs for one message
 
 # MIME defanging is only activated when enabled and malware is allowed to pass
 # $defang_virus = undef;
@@ -725,38 +724,55 @@ $map_full_type_to_short_type_re = Amavis::Lookup::RE->new(
   [qr/^directory\z/                   => 'dir'],
   [qr/^can't (stat|read)\b/           => 'dat'],  # file(1) diagnostics
   [qr/^cannot open\b/                 => 'dat'],  # file(1) diagnostics
-  [qr/^ERROR: Corrupted\b/            => 'dat'],  # file(1) diagnostics
+  [qr/^ERROR:/                        => 'dat'],  # file(1) diagnostics
   [qr/can't read magic file|couldn't find any magic files/ => 'dat'],
   [qr/^data\z/                        => 'dat'],
 
   [qr/^ISO-8859.*\btext\b/            => 'txt'],
   [qr/^Non-ISO.*ASCII\b.*\btext\b/    => 'txt'],
   [qr/^Unicode\b.*\btext\b/i          => 'txt'],
+  [qr/^UTF.* Unicode text\b/i         => 'txt'],
   [qr/^'diff' output text\b/          => 'txt'],
   [qr/^GNU message catalog\b/         => 'mo'],
-  [qr/^PGP encrypted data\b/          => 'pgp'],
+
+  [qr/^PGP message [Ss]ignature\b/    => ['pgp','pgp.asc'] ],
+  [qr/^PGP message.*[Ee]ncrypted\b/   => ['pgp','pgp.enc'] ],
+  [qr/^PGP message\z/                 => ['pgp','pgp.enc'] ],
+  [qr/^(?:PGP|GPG) encrypted data\b/  => ['pgp','pgp.enc'] ],
+  [qr/^PGP public key\b/              => ['pgp','pgp.asc'] ],
   [qr/^PGP armored data( signed)? message\b/ => ['pgp','pgp.asc'] ],
-  [qr/^PGP armored\b/                 =>        ['pgp','pgp.asc'] ],
+  [qr/^PGP armored\b/                 => ['pgp','pgp.asc'] ],
+  [qr/^PGP\b/                         => 'pgp' ],
 
 ### 'file' is a bit too trigger happy to claim something is 'mail text'
 # [qr/^RFC 822 mail text\b/           => 'mail'],
   [qr/^(ASCII|smtp|RFC 822) mail text\b/ => 'txt'],
 
-  [qr/^JPEG image data\b/             =>['image','jpg'] ],
-  [qr/^GIF image data\b/              =>['image','gif'] ],
-  [qr/^PNG image data\b/              =>['image','png'] ],
-  [qr/^TIFF image data\b/             =>['image','tif'] ],
-  [qr/^PCX\b.*\bimage data\b/         =>['image','pcx'] ],
-  [qr/^PC bitmap data\b/              =>['image','bmp'] ],
+  [qr/^JPEG image data\b/             => ['image','jpg'] ],
+  [qr/^GIF image data\b/              => ['image','gif'] ],
+  [qr/^PNG image data\b/              => ['image','png'] ],
+  [qr/^TIFF image data\b/             => ['image','tif'] ],
+  [qr/^PCX\b.*\bimage data\b/         => ['image','pcx'] ],
+  [qr/^PC bitmap data\b/              => ['image','bmp'] ],
+  [qr/^SVG Scalable Vector Graphics image\b/ => ['image','svg'] ],
 
-  [qr/^MP2\b/                         =>['audio','mpa','mp2'] ],
-  [qr/^MP3\b/                         =>['audio','mpa','mp3'] ],
-  [qr/^MPEG video stream data\b/      =>['movie','mpv'] ],
-  [qr/^MPEG system stream data\b/     =>['movie','mpg'] ],
-  [qr/^MPEG\b/                        =>['movie','mpg'] ],
-  [qr/^Microsoft ASF\b/               =>['movie','wmv'] ],
-  [qr/^RIFF\b.*\bAVI\b/               =>['movie','avi'] ],
-  [qr/^RIFF\b.*\bWAVE audio\b/        =>['audio','wav'] ],
+  [qr/^MP2\b/                         => ['audio','mpa','mp2'] ],
+  [qr/^MP3\b/                         => ['audio','mpa','mp3'] ],
+  [qr/\bMPEG ADTS, layer III\b/       => ['audio','mpa','mp3'] ],
+  [qr/^ISO Media, MPEG v4 system, 3GPP\b/ => ['audio','mpa','3gpp'] ],
+  [qr/^ISO Media, MPEG v4 system\b/   => ['audio','mpa','m4a','m4b'] ],
+  [qr/^FLAC audio bitstream data\b/   => ['audio','flac'] ],
+  [qr/^Ogg data, FLAC audio\b/        => ['audio','oga'] ],
+  [qr/^Ogg data\b/                    => ['audio','ogg'] ],
+
+  [qr/^MPEG video stream data\b/      => ['movie','mpv'] ],
+  [qr/^MPEG system stream data\b/     => ['movie','mpg'] ],
+  [qr/^MPEG\b/                        => ['movie','mpg'] ],
+  [qr/^Matroska data\b/               => ['movie','mkv'] ],
+  [qr/^Microsoft ASF\b/               => ['movie','wmv'] ],
+  [qr/^RIFF\b.*\bAVI\b/               => ['movie','avi'] ],
+  [qr/^RIFF\b.*\banimated cursor\b/   => ['movie','ani'] ],
+  [qr/^RIFF\b.*\bWAVE audio\b/        => ['audio','wav'] ],
 
   [qr/^Macromedia Flash data\b/       => 'swf'],
   [qr/^HTML document text\b/          => 'html'],
@@ -766,52 +782,75 @@ $map_full_type_to_short_type_re = Amavis::Lookup::RE->new(
   [qr/^PDF document\b/                => 'pdf'],
   [qr/^Rich Text Format data\b/       => 'rtf'],
   [qr/^Microsoft Office Document\b/i  => 'doc'],  # OLE2: doc, ppt, xls, ...
+  [qr/^Microsoft Word\b(?! 2007\+)/i  => 'doc'],  # but not .docx, a ZIP
+  [qr/^Microsoft Installer\b/i        => 'doc'],  # file(1) may misclassify
+  [qr/^Composite Document File V2 Document\b/i => 'cdf-ms'],  # doc, xls, ...
+  [qr/^ms-windows meta(file|font)\b/i => 'wmf'],
   [qr/^LaTeX\b.*\bdocument text\b/    => 'lat'],
   [qr/^TeX DVI file\b/                => 'dvi'],
   [qr/\bdocument text\b/              => 'txt'],
   [qr/^compiled Java class data\b/    => 'java'],
   [qr/^MS Windows 95 Internet shortcut text\b/ => 'url'],
+  [qr/^Compressed Google KML Document\b/ => 'kmz'],
 
   [qr/^frozen\b/                      => 'F'],
   [qr/^gzip compressed\b/             => 'gz'],
   [qr/^bzip compressed\b/             => 'bz'],
   [qr/^bzip2 compressed\b/            => 'bz2'],
+  [qr/^xz compressed\b/i              => 'xz'],
+  [qr/^lzip compressed\b/             => 'lzip'],
+  [qr/^lzma compressed\b/i            => 'lzma'],
+  [qr/^lrz compressed\b/              => 'lrz'],
   [qr/^lzop compressed\b/             => 'lzo'],
+  [qr/^LZ4 compressed\b/              => 'lz4'],
+  [qr/^Zstandard compressed\b/i       => 'zst'],
   [qr/^compress'd/                    => 'Z'],
   [qr/^Zip archive\b/i                => 'zip'],
+  [qr/^7-zip archive\b/i              => '7z'],
   [qr/^RAR archive\b/i                => 'rar'],
   [qr/^LHa.*\barchive\b/i             => 'lha'],  # or .lzh
   [qr/^ARC archive\b/i                => 'arc'],
   [qr/^ARJ archive\b/i                => 'arj'],
+  [qr/^ACE archive\b/i                => 'ace'],
   [qr/^Zoo archive\b/i                => 'zoo'],
   [qr/^(\S+\s+)?tar archive\b/i       => 'tar'],
   [qr/^(\S+\s+)?cpio archive\b/i      => 'cpio'],
+  [qr/^StuffIt Archive\b/i            => 'sit'],
   [qr/^Debian binary package\b/i      => 'deb'], # standard Unix archive (ar)
   [qr/^current ar archive\b/i         => 'a'],   # standard Unix archive (ar)
   [qr/^RPM\b/                         => 'rpm'],
   [qr/^(Transport Neutral Encapsulation Format|TNEF)\b/i => 'tnef'],
-  [qr/^Microsoft cabinet file\b/i     => 'cab'],
+  [qr/^Microsoft Cabinet (file|archive)\b/i => 'cab'],
+  [qr/^InstallShield Cabinet file\b/  => 'installshield'],
+  [qr/^ISO 9660 CD-ROM filesystem\b/i => 'iso'],
 
   [qr/^(uuencoded|xxencoded)\b/i      => 'uue'],
   [qr/^binhex\b/i                     => 'hqx'],
   [qr/^(ASCII|text)\b/i               => 'asc'],
   [qr/^Emacs.*byte-compiled Lisp data/i => 'asc'],  # BinHex with an empty line
-  [qr/\bscript text executable\b/     => 'txt'],
+  [qr/\bscript\b.* text executable\b/ => 'txt'],
 
-  [qr/^MS-DOS\b.*\bexecutable\b/      => ['exe','exe-ms'] ],
-  [qr/^MS Windows\b.*\bexecutable\b/  => ['exe','exe-ms'] ],
+  [qr/^MS Windows\b.*\bDLL\b/                 => ['exe','dll'] ],
+  [qr/\bexecutable for MS Windows\b.*\bDLL\b/ => ['exe','dll'] ],
+  [qr/\bexecutable \(DLL\).*\bfor MS Windows\b/ => ['exe','dll'] ],
+  [qr/^MS-DOS executable \(built-in\)/        => 'asc'],  # starts with LZ
+  [qr/^(MS-)?DOS executable\b.*\bDLL\b/       => ['exe','dll'] ],
+  [qr/^MS Windows\b.*\bexecutable\b/          => ['exe','exe-ms'] ],
+  [qr/\bexecutable\b.*\bfor MS Windows\b/     => ['exe','exe-ms'] ],
+  [qr/^COM executable for DOS\b/              => 'asc'],  # misclassified?
+  [qr/^DOS executable \(COM\)/                => 'asc'],  # misclassified?
+  [qr/^(MS-)?DOS executable\b(?!.*\(COM\))/   => ['exe','exe-ms'] ],
   [qr/^PA-RISC.*\bexecutable\b/       => ['exe','exe-unix'] ],
   [qr/^ELF .*\bexecutable\b/          => ['exe','exe-unix'] ],
   [qr/^COFF format .*\bexecutable\b/  => ['exe','exe-unix'] ],
   [qr/^executable \(RISC System\b/    => ['exe','exe-unix'] ],
   [qr/^VMS\b.*\bexecutable\b/         => ['exe','exe-vms'] ],
-
   [qr/\bexecutable\b/i                => 'exe'],
-  [qr/^MS Windows\b.*\bDLL\b/         => 'dll'],
-  [qr/\bshared object, \b/i           => 'so'],
-  [qr/\brelocatable, \b/i             => 'o'],
+
+  [qr/\bshared object, /i             => 'so'],
+  [qr/\brelocatable, /i               => 'o'],
   [qr/\btext\b/i                      => 'asc'],
-  [qr/.*/                             => 'dat'],  # catchall
+  [qr/^/                              => 'dat'],  # catchall
 
 );
 
@@ -1464,6 +1503,35 @@ sub exit_status_str($;$) {
   $str;
 }
 
+# Subprocesses started by run_command() and run_command_consumer() while
+# the current message is being processed. Should processing run out of
+# time, they are killed, so that a hung unpacker or virus scanner can not
+# keep this process waiting for it any longer.
+use vars qw(%subprocesses);
+
+sub forget_subprocesses() { %subprocesses = () }
+
+sub kill_subprocesses() {
+  for my $pid (keys %subprocesses) {
+    # only if it still is a running child of ours; its exit status is
+    # collected later, when the pipe to it gets closed
+    kill('KILL',$pid)  if waitpid($pid, POSIX::WNOHANG()) == 0;
+  }
+  %subprocesses = ();
+}
+
+# Seconds until the timer goes off again after it has gone off once. The
+# first expiry aborts whatever was being done; should that get caught and
+# ignored somewhere, the timer keeps coming back until it is acted upon.
+sub TIMER_REARM_SECONDS() { 5 }
+
+# What the ALRM signal handler does when the time for a message is up.
+sub child_timer_expired() {
+  kill_subprocesses();
+  alarm(TIMER_REARM_SECONDS);
+  die "timed out\n";  # do not modify the text, it is matched elsewhere!
+}
+
 sub prolong_timer($;$) {
   my($which_section, $child_remaining_time) = @_;
   if (!defined($child_remaining_time)) {
@@ -1763,6 +1831,7 @@ sub run_command($$@) {
     }
   }
   # parent
+  $subprocesses{$pid} = 1;
   do_log(5,"run_command: [$pid] $msg");
   binmode($proc_fh) or die "Can't set pipe to binmode: $!";  # dflt Perl 5.8.1
   ($proc_fh, $pid);  # return pipe file handle to the subprocess and its PID
@@ -1817,6 +1886,7 @@ sub run_command_consumer($$@) {
     }
   }
   # parent
+  $subprocesses{$pid} = 1;
   do_log(5,"run_command_consumer: [$pid] $msg");
   binmode($proc_fh) or die "Can't set pipe to binmode: $!";  # dflt Perl 5.8.1
   ($proc_fh, $pid);  # return pipe file handle to the subprocess and its PID
@@ -2897,6 +2967,7 @@ BEGIN {
                    &maia_autocreate_users
                    &maia_store_mail
                    &maia_get_recipient_id
+                   &maia_get_own_account_id
                    &maia_set_mail_status
                    &maia_record_viruses
                    &maia_record_tests
@@ -3103,6 +3174,41 @@ sub maia_encrypt_text($$) {
 }
 
 
+# Returns a string of the given length, made of characters picked at
+# random from the given list (at most 256 entries). The random data comes
+# from the system (/dev/urandom), and every character of the list is
+# equally likely. Dies if the random source can not be used: the caller
+# must not go on with a guessable value. (not exported)
+sub maia_random_string($@) {
+    my($length, @chars) = @_;
+    my($source) = '/dev/urandom';
+    my($n) = scalar(@chars);
+    $n >= 1 && $n <= 256
+        or die "Maia: [random_string] bad character list size $n\n";
+    my($limit) = 256 - (256 % $n);  # bytes at or above this are skipped
+    my($result) = '';
+    local(*RANDOMSOURCE);
+    open(RANDOMSOURCE, '<', $source)
+        or die "Maia: [random_string] Can't open $source: $!\n";
+    binmode(RANDOMSOURCE);
+    while (length($result) < $length) {
+        my($buf);
+        my($want) = 2 * ($length - length($result));
+        my($got) = sysread(RANDOMSOURCE, $buf, $want);
+        defined $got && $got > 0
+            or die "Maia: [random_string] Can't read from $source: " .
+                   (defined $got ? 'end of file' : $!) . "\n";
+        for my $byte (unpack('C*', $buf)) {
+            next if $byte >= $limit;
+            $result .= $chars[$byte % $n];
+            last if length($result) >= $length;
+        }
+    }
+    close(RANDOMSOURCE);
+    return untaint($result);
+}
+
+
 # Returns a randomly-generated 8-character alphanumeric
 # password and its 32-byte MD5 hash. (not exported)
 sub maia_generate_random_password() {
@@ -3110,7 +3216,7 @@ sub maia_generate_random_password() {
     my($md5) = Digest::MD5->new;
 
     @chars = ("A".."Z", "a".."z", 0..9);
-    $password = join("", @chars[ map { rand @chars } (1..8) ]);
+    $password = maia_random_string(8, @chars);
     $md5->add($password);
     $digest = validate($md5->hexdigest, '^([0-9a-f]{32})$');
 
@@ -3241,6 +3347,41 @@ sub maia_filter_pattern($) {
 }
 
 
+# Tells whether a string matches a pattern which may contain DOS-style
+# wildcards: '*' stands for any run of characters (also none), '?' for
+# exactly one character, anything else for itself. The whole string has
+# to match and letter case is ignored, as with the regexp built by
+# maia_filter_pattern(), which this replaces for the white/blacklist
+# lookup. The time needed is bounded by the product of the two lengths,
+# whatever the pattern looks like. (not exported)
+sub maia_wildcard_match($$) {
+    my ($pattern, $str) = @_;
+    $str = '' if !defined $str;
+    my @p = split(//, lc($pattern));
+    for my $candidate ($str, ($str =~ /\n\z/ ? substr($str, 0, -1) : ())) {
+        my @s = split(//, lc($candidate));
+        my ($pi, $si, $star, $mark) = (0, 0, -1, 0);
+        while ($si < @s) {
+            if ($pi < @p && $p[$pi] eq '*') {
+                $star = $pi++;  # remember the wildcard, try it as empty
+                $mark = $si;
+            } elsif ($pi < @p && ($p[$pi] eq '?' || $p[$pi] eq $s[$si])) {
+                $pi++; $si++;
+            } elsif ($star >= 0) {
+                $pi = $star + 1;  # let the last wildcard take one more
+                $si = ++$mark;
+            } else {
+                last;
+            }
+        }
+        next if $si < @s;
+        $pi++ while $pi < @p && $p[$pi] eq '*';
+        return 1 if $pi == @p;
+    }
+    return 0;
+}
+
+
 # Looks up a sender's address against a specific recipient's
 # whitelist and blacklist patterns.  Patterns are pseudo-regexps 
 # that may contain DOS-style wildcards (*,?).
@@ -3281,9 +3422,8 @@ sub maia_wblist_lookup($$$$) {
         if ($at_domain) {
 	       $pattern = '*' . $at_domain; # for backward compatibility
         }
-        my $regexp = maia_filter_pattern($pattern);
-        do_log(5, sprintf("Maia: [wblist_lookup] Testing regexp '\/\^%s\$\/'", $regexp), 1);
-        if (validate($sender, "^$regexp\$", 'si') || validate($from, "^$regexp\$", 'si')) {
+        do_log(5, sprintf("Maia: [wblist_lookup] Testing pattern '%s'", $pattern), 1);
+        if (maia_wildcard_match($pattern, $sender) || maia_wildcard_match($pattern, $from)) {
             $wb = $result;
             $mkey = $pattern;
         }
@@ -3859,14 +3999,9 @@ sub maia_token_generate(){
 
   $uuid =~ s/0x(.*)/$1/;  
 
-  my (@passset,$rnd_passwd,$randum_num);  
-  my ($randum_num);  
-  @passset = ('A'..'Z','0'..'9');  
-  $rnd_passwd = "";  
-  for (my $i = 0; $i<32;$i++){  
-    $randum_num = int(rand($#passset+1));  
-    $rnd_passwd .= @passset[$randum_num];  
-  }  
+  my (@passset,$rnd_passwd);
+  @passset = ('A'..'Z','0'..'9');
+  $rnd_passwd = maia_random_string(32, @passset);
 
   return untaint($uuid . $rnd_passwd );  
 }  
@@ -3998,8 +4133,12 @@ sub maia_decode_subject($$) {
 }
 
 # Store e-mail in the database
-sub maia_store_mail($$$$$@) {
-    my($dbh, $msginfo, $oversized, $enable_stats_tracking, $system_default_user_is_local, @local_domain_tables) = @_;
+# $recip_objs, if defined, is a reference to a list of the message's
+# per-recipient objects: the item is then stored for those recipients only
+# and lists only their addresses. If undef, it is stored for all of them.
+sub maia_store_mail($$$$$$@) {
+    my($dbh, $msginfo, $recip_objs, $oversized, $enable_stats_tracking, $system_default_user_is_local, @local_domain_tables) = @_;
+    $recip_objs = $msginfo->per_recip_data  if !defined $recip_objs;
     my($insert, $select, $sth, $sth2, $sth3, @row, @row2, $contents);
     my $size = validate($msginfo->orig_header_size + 1 + $msginfo->orig_body_size, '^([0-9]+)$');
     my $sender = validate($msginfo->sender, '^(.*)$');
@@ -4007,6 +4146,10 @@ sub maia_store_mail($$$$$@) {
     my $document_charset = "";
     my($header, $mail_id, $recipient, $user_id);
     my($received_date) = strftime("%Y-%m-%d %H:%M:%S",localtime);
+
+    # Tokens are needed further down. Make sure the random source works
+    # before anything is stored, so that a failure leaves no partial record.
+    maia_random_string(1, 'A'..'Z');
 
     if (!$oversized) {
        my($fh) = $msginfo->mail_text;
@@ -4019,7 +4162,7 @@ sub maia_store_mail($$$$$@) {
        }
        $contents = untaint($contents);
     }
-    my $recipients = validate(join(" ", @{$msginfo->recips}), '^(.*)$', 'si');
+    my $recipients = validate(join(" ", map { $_->recip_addr } @$recip_objs), '^(.*)$', 'si');
     my $dbtype = maia_get_database_type($dbh);
     my $htype = "";
     my $htext = "";
@@ -4097,7 +4240,7 @@ sub maia_store_mail($$$$$@) {
         }
 
         # create references for registered recipients of this mail item
-        for my $r (@{$msginfo->per_recip_data}) {
+        for my $r (@$recip_objs) {
 	        $recipient = validate($r->recip_addr, '^(.+\@.+)$', 'si');
             $user_id = maia_get_recipient_id($dbh, $recipient, $system_default_user_is_local, @local_domain_tables);
             if ($user_id > 0) {
@@ -4138,7 +4281,7 @@ sub maia_store_mail($$$$$@) {
 
             my($select, $insert, $update, $sth, $sth2, @row, @row2);
             my($recipient, $recipient_id);
-            for my $r (@{$msginfo->per_recip_data}) {
+            for my $r (@$recip_objs) {
 	            $recipient = validate($r->recip_addr, '^(.+\@.+)$', 'si');
                 $recipient_id = maia_get_recipient_id($dbh, $recipient, $system_default_user_is_local, @local_domain_tables);
                 if ($recipient_id > 0) {
@@ -4319,6 +4462,30 @@ sub maia_discard_if_requested($$$$$) {
             maia_delete_mail_recipient_reference($dbh, $mail_id, $user_id);
         }
     }
+}
+
+
+# returns the Maia user ID of the account a recipient e-mail address
+# belongs to in its own right, or 0 if the address is only covered by a
+# domain default (@domain) or the system default (@.) account, has no
+# account at all, or is not local. Same rules as maia_get_recipient_id,
+# without its two fall-backs.
+sub maia_get_own_account_id($$$@) {
+    my($dbh, $recipient, $system_default_user_is_local, @local_domain_tables) = @_;
+    my($user_id) = 0;
+    if (!$system_default_user_is_local || maia_recipient_is_local($dbh, $recipient, \@local_domain_tables)) {
+        my($user) = validate($recipient, '^(.+\@.+)$', 'si');
+        my($sth) = $dbh->prepare("SELECT maia_user_id FROM users WHERE email = ?")
+            or do_log(0, sprintf("Maia: [get_own_account_id] Couldn't prepare query: %s", $dbh->errstr));
+        $sth->execute($user)
+            or do_log(0, sprintf("Maia: [get_own_account_id] Couldn't execute query: %s", $dbh->errstr));
+        my(@row);
+        if (@row = $sth->fetchrow_array()) {
+            $user_id = $row[0];
+        }
+        $sth->finish;
+    }
+    return $user_id;
 }
 
 
@@ -4556,7 +4723,8 @@ sub maia_record_tests($$$$$) {
                 $base_score = validate($row[2], '^(\-?\d+\.?\d*)$', 'si');
                 do_log(3, sprintf("Maia: [record_tests] Triggered SpamAssassin rule %s (id = %ld, score = %.3f)",
                        $test_name, $test_id, $test_score));
-                push(@rules_to_update, {id => $test_id, count => $test_count, score => $test_score});
+                push(@rules_to_update, {id => $test_id, count => $test_count, score => $test_score,
+                                        base => $base_score});
 
             } else {
 
@@ -4577,34 +4745,70 @@ sub maia_record_tests($$$$$) {
            foreach my $new_rule (@rules_to_insert) {
 	          $test_name = $new_rule->{'name'};
 	          $test_score = $new_rule->{'score'};
-              $sth->execute($test_name, $test_score)
-                      or do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
-              # The new rule's id is read back by its name. With PostgreSQL,
-              # $dbh->last_insert_id() fails here: DBD::Pg looks up the
-              # table's sequence name with a query and passes that name to a
-              # second one, and with the Taint setting maiad connects with,
-              # a value read from the database may not be passed to a query.
-              # The message was then refused for now (451) the first time a
-              # rule Maia had not seen before fired on it.
-              $test_id = 0;
-              $sth2 = $dbh->prepare_cached($select)
-                  or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
-              if ($sth2 && $sth2->execute($test_name)) {
-                  if (@row = $sth2->fetchrow_array()) {
-                      $test_id = validate($row[0], '^([1-9]+[0-9]*)$', 'si');
+              # maiad's processes scan side by side: another one, with a
+              # message that fired the same new rule, may have added it since
+              # it was looked up, and this insert is then refused by the
+              # unique key on rule_name. The connection raises errors, so the
+              # refusal used to fail the whole message, which was refused for
+              # now (451). The rule is there all the same, which is all that
+              # is wanted here: the refusal only counts if the rule cannot be
+              # found below.
+              #
+              # A refused insert that leaves no rule to be found is tried
+              # again, up to three more times, after a short wait. MySQL and
+              # MariaDB refuse an insert outright to break a deadlock between
+              # processes adding the same rule ("Deadlock found when trying
+              # to get lock; try restarting transaction"), and the rule is
+              # not there to be found until the process whose insert went
+              # through has finished it. Trying again at once runs into the
+              # same deadlock; a few hundredths of a second later it does
+              # not.
+              my $insert_error = '';
+              for my $attempt (1 .. 4) {
+                  $insert_error = '';
+                  eval { $sth->execute($test_name, $test_score); 1 }
+                      or $insert_error = $@ || $dbh->errstr || 'unknown error';
+                  # The new rule's id is read back by its name. With PostgreSQL,
+                  # $dbh->last_insert_id() fails here: DBD::Pg looks up the
+                  # table's sequence name with a query and passes that name to a
+                  # second one, and with the Taint setting maiad connects with,
+                  # a value read from the database may not be passed to a query.
+                  # The message was then refused for now (451) the first time a
+                  # rule Maia had not seen before fired on it.
+                  $test_id = 0;
+                  $sth2 = $dbh->prepare_cached($select)
+                      or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
+                  if ($sth2 && $sth2->execute($test_name)) {
+                      if (@row = $sth2->fetchrow_array()) {
+                          $test_id = validate($row[0], '^([1-9]+[0-9]*)$', 'si');
+                      }
+                      $sth2->finish;
+                  } else {
+                      do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
                   }
-                  $sth2->finish;
-              } else {
-                  do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
+                  last if $test_id || !$insert_error || $attempt == 4;
+                  (my $refusal = $insert_error) =~ s/\s+at \S+ line \d+\.?\s*\z//;
+                  do_log(2, sprintf("Maia: [record_tests] Adding SpamAssassin rule %s was refused (%s), trying again",
+                                     $test_name, $refusal));
+                  Time::HiRes::sleep(0.02 * $attempt);
               }
+              # An insert still refused then, with no rule to be found, fails
+              # the message, as it always has.
+              die $insert_error if ($insert_error && !$test_id);
               if (!$test_id) {
                   do_log(0, sprintf("Maia: [record_tests] Couldn't find the new rule %s after adding it", $test_name));
                   next;
               }
               $base_score = $test_score;
-              do_log(3, sprintf("Maia: [record_tests] Adding triggered SpamAssassin rule %s (id = %ld, score = %.3f)",
-                                 $test_name, $test_id, $test_score));
-              push(@rules_to_update, {id => $test_id, count => 0, score => $test_score});
+              if ($insert_error) {
+                  do_log(3, sprintf("Maia: [record_tests] SpamAssassin rule %s (id = %ld) was added by another maiad process meanwhile",
+                                     $test_name, $test_id));
+              } else {
+                  do_log(3, sprintf("Maia: [record_tests] Adding triggered SpamAssassin rule %s (id = %ld, score = %.3f)",
+                                     $test_name, $test_id, $test_score));
+              }
+              push(@rules_to_update, {id => $test_id, count => 0, score => $test_score,
+                                      base => $base_score});
            }
 
         }
@@ -4614,17 +4818,25 @@ sub maia_record_tests($$$$$) {
 	        $test_id = $rule->{'id'};
 	        $test_count = $rule->{'count'};
 	        $test_score = $rule->{'score'};
-            if ($test_score ne $base_score) {
-                $update = "UPDATE maia_sa_rules SET rule_count = ?, rule_score_3 = ? WHERE id = ?";
+	        $base_score = $rule->{'base'};
+            # The database adds the hit to the count it holds: a count read
+            # earlier and written back plus one would lose a hit whenever
+            # another maiad process counted the same rule in between.
+            # The score the rule had in this message is written back where
+            # it differs from the one the database holds for this rule. (Each
+            # rule was compared with the score of the last rule looked up,
+            # and as text, "3" against "3.000".)
+            if (!defined($base_score) || $test_score != $base_score) {
+                $update = "UPDATE maia_sa_rules SET rule_count = rule_count + 1, rule_score_3 = ? WHERE id = ?";
                 $sth = $dbh->prepare_cached($update)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
-                $sth->execute($test_count + 1, $test_score, $test_id)
+                $sth->execute($test_score, $test_id)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
             } else {
-                $update = "UPDATE maia_sa_rules SET rule_count = ? WHERE id = ?";
+                $update = "UPDATE maia_sa_rules SET rule_count = rule_count + 1 WHERE id = ?";
                 $sth = $dbh->prepare_cached($update)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
-                $sth->execute($test_count + 1, $test_id)
+                $sth->execute($test_id)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
             }
         }
@@ -6078,7 +6290,7 @@ BEGIN {
 # per-recipient data are kept in an array of n-tuples:
 #   (recipient-address, destiny, done, smtp-response-text, remote-mta, ...)
 sub new     # NOTE: this class is a list, not a hash
-  { my($class) = @_; bless [(undef) x 11], $class }
+  { my($class) = @_; bless [(undef) x 16], $class }
 
 # subs to set or access individual elements of a n-tuple by name
 sub recip_addr       # recipient envelope e-mail address
@@ -6103,6 +6315,18 @@ sub recip_blacklisted_sender  # recip considers this sender blacklisted
   { my($self)=shift; !@_ ? $$self[9] : ($$self[9]=shift) }
 sub recip_score_boost  # recip adds penalty spam points to the final score
   { my($self)=shift; !@_ ? $$self[10] : ($$self[10]=shift) }
+# spam check results for this recipient, as amavisd-new keeps them per
+# recipient since 2.7.0; the score_boost above is not included in spam_level
+sub spam_level       # score as returned by SpamAssassin
+  { my($self)=shift; !@_ ? $$self[11] : ($$self[11]=shift) }
+sub spam_status      # tests hit, as "tests=NAME=score,..."
+  { my($self)=shift; !@_ ? $$self[12] : ($$self[12]=shift) }
+sub spam_report      # SpamAssassin report
+  { my($self)=shift; !@_ ? $$self[13] : ($$self[13]=shift) }
+sub spam_autolearn   # SpamAssassin autolearn status
+  { my($self)=shift; !@_ ? $$self[14] : ($$self[14]=shift) }
+sub maia_mail_id     # maia_mail item holding this recipient's copy
+  { my($self)=shift; !@_ ? $$self[15] : ($$self[15]=shift) }
 
 sub recip_final_addr {  # return recip_addr_modified if set, else recip_addr
   my($self)=shift;
@@ -6445,13 +6669,14 @@ BEGIN {
 
 use Errno qw(ENOENT EACCES);
 use POSIX qw(strftime);
-use IO::File ();
+use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
 use IO::Wrap;
 
 BEGIN {
   import Amavis::Conf qw(:platform $gzip $bzip2 c cr ca);
   import Amavis::Lock;
-  import Amavis::Util qw(ll do_log am_id exit_status_str run_command_consumer);
+  import Amavis::Util qw(untaint ll do_log am_id exit_status_str
+                      run_command_consumer);
   import Amavis::Timing qw(section_time);
   import Amavis::rfc2821_2822_Tools;
   import Amavis::Out::EditHeader;
@@ -6535,22 +6760,33 @@ sub mail_to_local_mailbox(@) {
       local $SIG{PIPE} = 'IGNORE';  # write to broken pipe would throw a signal
       eval {                        # try to open the mailbox file for writing
         if (!$ux) {                 # new file, traditional amavis, or maildir
-          if ($errn == ENOENT) {    # good, no file, as expected
-          } elsif (!$errn && -e _)
-            { die "File $mbxname already exists, refuse to overwrite" }
+          if ($errn == ENOENT) {
+            # good, no file, as expected
+          } elsif ($errn != 0) {
+            die "File $mbxname not accessible, refuse to write: $!";
+          } elsif (!-f _) {
+            die "File $mbxname is not a regular file, refuse to write";
+          } else {
+            die "File $mbxname already exists, refuse to overwrite";
+          }
           if ($mbxname =~ /\.gz\z/) {
             ($mp,$pid) = run_command_consumer($mbxname,undef,$gzip);
             $pipe = 1;
           } else {
             $mp = IO::File->new;
-            $mp->open($mbxname,'>',0640)
+            # O_WRONLY etc. can become tainted in Perl5.8.9 [perlbug #62502]
+            $mp->open($mbxname, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
               or die "Can't create file $mbxname: $!";
           }
         } else {  # append to UNIX-style mailbox
                   # deliver only to non-executable regular files
           if ($errn == ENOENT) {
+            # if two processes try creating the same new UNIX-style mailbox
+            # file at the same time, one will tempfail at this point, with
+            # its mail delivery to be retried later by MTA
             $mp = IO::File->new;
-            $mp->open($mbxname,'>',0640)
+            # O_WRONLY etc. can become tainted in Perl5.8.9 [perlbug #62502]
+            $mp->open($mbxname, untaint(O_CREAT|O_EXCL|O_APPEND|O_WRONLY),0640)
               or die "Can't create file $mbxname: $!";
           } elsif (!$errn && !-f _) {
             die "Mailbox $mbxname is not a regular file, refuse to deliver";
@@ -6664,7 +6900,8 @@ BEGIN {
   @EXPORT = qw(&mail_dispatch);
 }
 
-use IO::File ();
+use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
+use Errno qw(ENOENT);
 use IO::Wrap;
 use Net::Cmd;
 use Net::SMTP 2.24;
@@ -7229,7 +7466,14 @@ sub mail_via_bsmtp(@) {
   }
   my($mp) = IO::File->new;
   eval {
-    $mp->open($bsmtp_file_tmp,'>',0640)
+    my($errn) = lstat($bsmtp_file_tmp) ? 0 : 0+$!;
+    if ($errn == ENOENT) {}   # good, no file, as expected
+    elsif ($errn==0 && (-f _ || -l _))
+      { die "File $bsmtp_file_tmp already exists, refuse to overwrite" }
+    else
+      { die "File $bsmtp_file_tmp exists??? Refuse to overwrite it, $!" }
+    # O_WRONLY etc. can become tainted in Perl5.8.9 [perlbug #62502]
+    $mp->open($bsmtp_file_tmp, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
       or die "Can't create BSMTP file $bsmtp_file_tmp: $!";
     binmode($mp, ":bytes") or die "Can't set :bytes, $!"  if $unicode_aware;
     $mp->print("EHLO ", c('localhost_name'), $eol)
@@ -7862,13 +8106,14 @@ BEGIN {
   @EXPORT_OK = qw(&mime_decode);
 }
 use Errno qw(ENOENT EACCES);
+use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
 use MIME::Parser;
 use MIME::Words;
 
 BEGIN {
   import Amavis::Conf qw(:platform c cr ca);
   import Amavis::Timing qw(section_time);
-  import Amavis::Util qw(snmp_count ll do_log);
+  import Amavis::Util qw(untaint snmp_count ll do_log);
   import Amavis::Unpackers::NewFilename qw(consumed_bytes);
 }
 
@@ -7886,7 +8131,7 @@ sub mime_decode_pre_epi($$$$$) {
       $newpart_obj->name_declared($pe_name);
       my($newpart) = $newpart_obj->full_name;
       my($outpart) = IO::File->new;
-      $outpart->open($newpart,'>')
+      $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
         or die "Can't create $pe_name file $newpart: $!";
       binmode($outpart, ":bytes") or die "Can't cancel :utf8 mode: $!"
         if $unicode_aware;
@@ -7993,6 +8238,12 @@ sub mime_decode($$$) {
 # $parser->extract_nested_messages(0);
   $parser->extract_nested_messages("NEST");  # parse embedded message/rfc822
   $parser->extract_uuencode(1);
+  # Do not let MIME::Parser work its way through more parts than we would
+  # be willing to keep anyway. Needs a MIME-tools which offers max_parts.
+  my($max_parts) = $Amavis::Conf::MAXFILES;
+  $max_parts = 0  if !defined $max_parts || $max_parts < 0 ||
+                     !$parser->can('max_parts');
+  $parser->max_parts($max_parts)  if $max_parts;
   my($entity);
   snmp_count('OpsDecByMimeParser');
   if (ref($fileh)) {                         # assume open file handle
@@ -8005,6 +8256,10 @@ sub mime_decode($$$) {
     local($1,$2,$3,$4);       # avoid Perl 5.8.0 & 5.8.2 bug, $1 gets tainted !
     $entity = $parser->parse_open("$tempdir/parts/$fileh");
   }
+  # with a limit set, MIME::Parser returns nothing when it is exceeded;
+  # same wording as when the limit is reached while storing the parts
+  die "Maximum number of files ($max_parts) exceeded (MIME parts)\n"
+    if $max_parts && !defined $entity;
 # my($mime_err) = $parser->last_error;  # deprecated
   my($mime_err) = $parser->results->errors;
   $mime_err=~s/\s+\z//; $mime_err=~s/[ \t\r]*\n+/; /g; $mime_err=~s/\s+/ /g;
@@ -8298,73 +8553,6 @@ sub defanged_mime_entity($$$) {
 1;
 
 #
-package Amavis::Cache;
-# offer an 'IPC::Cache'-compatible simple interface
-# to a local (per-process) memory-based cache;
-use strict;
-use re 'taint';
-
-BEGIN {
-  import Amavis::Util qw(ll do_log);
-}
-BEGIN {
-  use Exporter ();
-  use vars qw(@ISA @EXPORT @EXPORT_OK %EXPORT_TAGS $VERSION);
-  $VERSION = '2.0341';
-  @ISA = qw(Exporter);
-}
-
-# simple local memory-based cache
-sub new {  # called by each child process
-  my($class) = @_;
-  do_log(5,"BerkeleyDB not available, using memory-based local cache");
-  bless {}, $class;
-}
-sub get { my($self,$key) = @_; thaw($self->{$key}) }
-sub set { my($self,$key,$obj) = @_; $self->{$key} = freeze($obj) }
-
-# protect % and ~, as well as NUL and \200 for good measure
-sub encode($) {
-  my($str) = @_; $str =~ s/[%~\000\200]/sprintf("%%%02X",ord($&))/egs; $str;
-}
-
-# simple Storable::freeze lookalike
-sub freeze($);  # prototype
-sub freeze($) {
-  my($obj) = @_; my($ty) = ref($obj);
-  if (!defined($obj))     { 'U' }
-  elsif (!$ty)            { join('~', '',  encode($obj))  }  # string
-  elsif ($ty eq 'SCALAR') { join('~', 'S', encode(freeze($$obj))) }
-  elsif ($ty eq 'REF')    { join('~', 'R', encode(freeze($$obj))) }
-  elsif ($ty eq 'ARRAY')  { join('~', 'A', map {encode(freeze($_))} @$obj) }
-  elsif ($ty eq 'HASH') {
-    join('~','H',map {(encode($_),encode(freeze($obj->{$_})))} sort keys %$obj)
-  } else { die "Can't freeze object type $ty" }
-}
-
-# simple Storable::thaw lookalike
-sub thaw($);  # prototype
-sub thaw($) {
-  my($str) = @_;
-  return undef  if !defined $str;
-  local ($1);
-  my($ty,@val) = split(/~/,$str,-1);
-  for (@val) { s/%([0-9a-fA-F]{2})/pack("C",hex($1))/eg }
-  if    ($ty eq 'U') { undef }
-  elsif ($ty eq '')  { $val[0] }
-  elsif ($ty eq 'S') { my($obj)=thaw($val[0]); \$obj }
-  elsif ($ty eq 'R') { my($obj)=thaw($val[0]); \$obj }
-  elsif ($ty eq 'A') { [map {thaw($_)} @val] }
-  elsif ($ty eq 'H') {
-    my($hr) = {};
-    while (@val) { my($k) = shift @val; $hr->{$k} = thaw(shift @val) }
-    $hr;
-  } else { die "Can't thaw object type $ty" }
-}
-
-1;
-
-#
 package Amavis;
 require 5.005;  # need qr operator and \z in regexps
 use strict;
@@ -8405,6 +8593,7 @@ BEGIN {
                          maia_autocreate_users
                          maia_store_mail
                          maia_get_recipient_id
+                         maia_get_own_account_id
                          maia_set_mail_status
                          maia_record_viruses
                          maia_record_tests
@@ -8428,7 +8617,7 @@ use vars qw(@ISA);
 delete @ENV{'IFS', 'CDPATH', 'ENV', 'BASH_ENV'};
 
 use vars qw(
-  $extra_code_db $extra_code_cache
+  $extra_code_db
   $extra_code_sql $extra_code_ldap
   $extra_code_in_amcl $extra_code_in_smtp
   $extra_code_antivirus $extra_code_antispam $extra_code_unpackers);
@@ -8437,7 +8626,7 @@ use vars qw(%modules_basic);
 use vars qw($spam_level $spam_status $spam_report $autolearn_status);
 use vars qw($user_id_sql $wb_listed_sql $implicit_maps_inserted);
 use vars qw($db_env $snmp_db);
-use vars qw($body_digest $body_digest_cache);
+use vars qw($body_digest);
 use vars qw(%builtins);    # customizable notification messages
 use vars qw($child_invocation_count $child_task_count);
 # $child_invocation_count  # counts child re-use from 1 to max_requests
@@ -8519,7 +8708,6 @@ sub after_chroot_init() {
     $extra_code_in_smtp = undef;
   }
   do_log(0,"Amavis::DB code       ".($extra_code_db     ?'':" NOT")." loaded");
-  do_log(0,"Amavis::Cache code    ".($extra_code_cache  ?'':" NOT")." loaded");
   do_log(0,"Lookup::SQL code      ".($extra_code_sql    ?'':" NOT")." loaded");
   do_log(0,"Lookup::LDAP code     ".($extra_code_ldap   ?'':" NOT")." loaded");
   do_log(0,"AMCL-in protocol code ".($extra_code_in_amcl?'':" NOT")." loaded");
@@ -8624,8 +8812,8 @@ sub after_chroot_init() {
                    ($_->recip_blacklisted_sender ||
                      ($kill_level=lookup(0,$_->recip_addr,
                                          @{ca('spam_kill_level_maps')}),
-                      defined $spam_level && defined $kill_level &&
-                      $spam_level + $_->recip_score_boost >= $kill_level) )
+                      defined $_->spam_level && defined $kill_level &&
+                      $_->spam_level + $_->recip_score_boost >= $kill_level) )
                  } @{$MSGINFO->per_recip_data}) },
     '1'=> sub { my($tag_level);
                 scalar(grep  # above tag level for any recipient?
@@ -8633,8 +8821,8 @@ sub after_chroot_init() {
                    ($_->recip_blacklisted_sender ||
                      ($tag_level=lookup(0,$_->recip_addr,
                                         @{ca('spam_tag_level_maps')}),
-                      defined $spam_level && defined $tag_level &&
-                      $spam_level + $_->recip_score_boost >= $tag_level) )
+                      defined $_->spam_level && defined $tag_level &&
+                      $_->spam_level + $_->recip_score_boost >= $tag_level) )
                  } @{$MSGINFO->per_recip_data}) },
     '2'=> sub { my($tag2_level);
                 scalar(grep  # above tag2 level for any recipient?
@@ -8642,8 +8830,8 @@ sub after_chroot_init() {
                    ($_->recip_blacklisted_sender ||
                      ($tag2_level=lookup(0,$_->recip_addr,
                                          @{ca('spam_tag2_level_maps')}),
-                     defined $spam_level && defined $tag2_level &&
-                     $spam_level + $_->recip_score_boost >= $tag2_level) )
+                     defined $_->spam_level && defined $tag2_level &&
+                     $_->spam_level + $_->recip_score_boost >= $tag2_level) )
                  } @{$MSGINFO->per_recip_data}) },
     # macros f, T, C, B will be defined for each notification as appropriate
     # (representing From:, To:, Cc:, and Bcc: respectively)
@@ -8739,7 +8927,7 @@ sub pre_loop_hook {
     elsif ($errn)         { die "TEMPBASE directory inaccessible, $!: $name" }
     elsif (!-d _)         { die "TEMPBASE is not a directory: $name" }
     elsif (!-w _)         { die "TEMPBASE directory is not writable: $name" }
-    if ($enable_global_cache && $extra_code_db) {
+    if ($extra_code_db) {  # i.e. $enable_db is on
       my($name) = $db_home;
       $name = "$daemon_chroot_dir $name"  if $daemon_chroot_dir ne '';
       $errn = stat($db_home) ? 0 : 0+$!;
@@ -8790,20 +8978,20 @@ sub child_init_hook {
   local $SIG{CHLD} = 'DEFAULT';
   $0 = 'maiad (virgin child)';
   eval {
-    $db_env = $snmp_db = $body_digest_cache = undef;  # just in case
+    $db_env = $snmp_db = undef;  # just in case
     Amavis::Timing::init(); snmp_counters_init();
     if ($extra_code_db) {
       $db_env = Amavis::DB->new;  # get access to a bdb environment
       $snmp_db = Amavis::DB::SNMP->new($db_env);
       $snmp_db->register_proc('')  if defined $snmp_db;  # process alive & idle
     }
-    # if $db_env is undef the Amavis::Cache::new creates a memory-based cache
-    $body_digest_cache = Amavis::Cache->new($db_env);
     if ($extra_code_db) {  # is it worth reporting the timing?
       section_time('bdb-open');
       do_log(2, Amavis::Timing::report());  # report elapsed times
     }
-    srand(time ^ $$);
+    # give each child process its own random sequence; perl picks the
+    # seed itself (nothing security related relies on rand() any more)
+    srand();
   };
   if ($@ ne '') {
     chomp($@); do_log(-2, "TROUBLE in child_init_hook: $@");
@@ -8886,7 +9074,7 @@ sub process_request {
   binmode(STDOUT) or die "Can't set STDOUT to binmode: $!";
   binmode($sock)  or die "Can't set socket to binmode: $!";
   $| = 1;
-  local $SIG{ALRM} = sub { die "timed out\n" };  # do not modify the sig text!
+  local $SIG{ALRM} = \&Amavis::Util::child_timer_expired;  # dies "timed out\n"
   eval {
 #   if ($] < 5.006) { # Perl older than 5.6.0 did not set FD_CLOEXEC on sockets
 #     for my $mysock (@{$prop->{sock}}) { cloexec_on($mysock, $mysock) }
@@ -9095,7 +9283,6 @@ sub child_finish_hook {
   $sql_wblist = undef;   # calls Amavis::Lookup::SQL::DESTROY
   $sql_policy = undef;   # calls Amavis::Lookup::SQL::DESTROY
   $ldap_policy = undef;  # calls Amavis::Lookup::LDAP::DESTROY
-  $body_digest_cache = undef;  # calls Amavis::Cache::DESTROY
   eval { $snmp_db->register_proc(undef) }  if defined $snmp_db;  # going away
   $snmp_db = undef;      # calls Amavis::DB::SNMP::DESTROY
   $db_env = undef;
@@ -9108,7 +9295,6 @@ sub END {                # runs before exiting the module
   $sql_wblist = undef;   # at end calls Amavis::Lookup::SQL::DESTROY
   $sql_policy = undef;   # at end calls Amavis::Lookup::SQL::DESTROY
   $ldap_policy = undef;  # at end calls Amavis::Lookup::LDAP::DESTROY
-  $body_digest_cache = undef;  # at end calls Amavis::Cache::DESTROY
   eval { $snmp_db->register_proc(undef) }  if defined $snmp_db;  # going away
   $snmp_db = undef;      # at end calls Amavis::DB::SNMP::DESTROY
   $db_env = undef;
@@ -9160,6 +9346,60 @@ sub tcp_lookup_decode($) {
 # one, so it ends up in the virus quarantine instead of being delivered.
 sub UNSCANNABLE_MAILBOMB() { 'Maia.Unscannable.MailBomb' }
 
+# Name under which a message is reported when its MIME structure can be
+# read in more than one way, e.g. a Content-Type with a repeated boundary
+# parameter. Different mail readers may then show different parts than
+# the ones maiad has checked, so the result of the checks can not be
+# relied upon. Such a message is treated like an infected one.
+sub UNSCANNABLE_AMBIGUOUS() { 'Maia.Unscannable.AmbiguousMIME' }
+
+# Returns the names of parameters which occur more than once in the value
+# of a structured MIME header field (Content-Type, Content-Disposition).
+# A parameter given both in plain and in RFC 2231 form counts as repeated.
+sub mime_repeated_params($) {
+  my($str) = @_;
+  my(%seen, %plain, %extended, %dup);
+  $str =~ s/\r?\n(?=[ \t])//g;  # unfold
+  # skip over quoted strings, pick up each ';name='  (no backtracking)
+  while ($str =~ /\G(?> (?: [^;"\\] | \\. | "(?:[^"\\]|\\.)*+" | "[^"]*+\z )*+ )
+                  ;[ \t]* (?: ([^\s=;"]+) [ \t]* = )?/gcsx) {
+    next  if !defined $1;
+    my($name) = lc($1);
+    $dup{$name} = 1  if $seen{$name}++;
+    if ($name =~ /^([^*]+)\*/) { $extended{$1} = 1 } else { $plain{$name} = 1 }
+  }
+  for my $base (keys %extended) { $dup{$base} = 1  if $plain{$base} }
+  sort keys %dup;
+}
+
+# Checks a parsed MIME entity (and all of its parts) for properties which
+# make its structure ambiguous. Returns a short description of the first
+# one found, or undef if there are none. The checks are done here so that
+# they work with any version of MIME-tools; where MIME-tools offers its
+# own check (5.514 or later), that one is consulted as well.
+sub mime_ambiguity($);  # prototype, the sub calls itself
+sub mime_ambiguity($) {
+  my($entity) = @_;
+  return undef  if !defined $entity;
+  my($head) = $entity->head;
+  if (defined $head) {
+    for my $h (qw(Content-Type Content-Transfer-Encoding Content-Disposition)) {
+      my($cnt) = $head->count($h);
+      return "more than one $h header field"  if $cnt > 1;
+      next  if !$cnt || $h eq 'Content-Transfer-Encoding';
+      my(@dup) = mime_repeated_params($head->get($h,0));
+      return "repeated parameter '$dup[0]' in $h"  if @dup;
+    }
+    return "ambiguous header (MIME-tools)"
+      if $head->can('ambiguous_content') && $head->ambiguous_content;
+  }
+  for my $part ($entity->parts) {
+    my($why) = mime_ambiguity($part);
+    return $why  if defined $why;
+  }
+  undef;
+}
+
 # Checks the message stored on a file. File must already
 # be open on file handle $msginfo->mail_text; it need not be positioned
 # properly, check_mail must not close the file handle.
@@ -9207,7 +9447,9 @@ sub check_mail($$$$) {
   my($parts_root) = Amavis::Unpackers::Part->new;
   $msginfo->parts_root($parts_root);
   my($smtp_resp, $exit_code, $preserve_evidence); my($virus_dejavu) = 0;
-  my($banned_filename_checked,$virus_presence_checked,$spam_presence_checked);
+  # set once the scan was done; they decide on the headers added later
+  my($virus_presence_checked,$spam_presence_checked);
+  Amavis::Util::forget_subprocesses();
 
   # matching banned rules suggest DSN to be suppressed?
   my($banned_dsn_suppress) = 0;
@@ -9286,82 +9528,13 @@ sub check_mail($$$$) {
 
     # FIRST: what kind of e-mail did we get? call content scanners
 
-    # already in cache?
-    $which_section = "cached";
-    snmp_count('CacheAttempts');
-    my($cache_entry); my($now) = time;
-    my($cache_entry_ttl) =
-      max($virus_check_negative_ttl, $virus_check_positive_ttl,
-          $spam_check_negative_ttl,  $spam_check_positive_ttl);
-    my($now_utc_iso8601)     = iso8601_utc_timestamp($now,1);
-    my($expires_utc_iso8601) = iso8601_utc_timestamp($now+$cache_entry_ttl,1);
-    $cache_entry = $body_digest_cache->get($body_digest)
-      if $body_digest_cache && defined $body_digest;
-    if (!defined $cache_entry) {
-      snmp_count('CacheMisses');
-      $cache_entry->{'ctime'} = $now_utc_iso8601;  # create a new cache record
-    } else {
-      snmp_count('CacheHits');
-      $banned_filename_checked = defined $cache_entry->{'FB'} ? 1 : 0;
-      $virus_presence_checked  = defined $cache_entry->{'VN'} ? 1 : 0;
-
-      # spam level and spam report may be influenced by mail header, not only
-      # by mail body, so caching based on body is only a close approximation;
-      # ignore spam cache if body is too small
-      $spam_presence_checked = defined $cache_entry->{'SL'} ? 1 : 0;
-      if ($msginfo->orig_body_size < 200) { $spam_presence_checked = 0 }
-
-      if ($virus_presence_checked && defined $cache_entry->{'Vt'}) {
-        # check for expiration of cached virus test results
-        my($ttl) = !@{$cache_entry->{'VN'}} ? $virus_check_negative_ttl
-                                            : $virus_check_positive_ttl;
-        if ($now > $cache_entry->{'Vt'} + $ttl) {
-          do_log(2,"Cached virus check expired, TTL = $ttl s");
-          $virus_presence_checked  = 0;
-        }
-      }
-      if ($spam_presence_checked && defined $cache_entry->{'St'}) {
-        # check for expiration of cached spam test results
-        # (note: hard-wired spam level 6)
-        my($ttl) = $cache_entry->{'SL'} < 6  ? $spam_check_negative_ttl
-                                             : $spam_check_positive_ttl;
-        if ($now > $cache_entry->{'St'} + $ttl) {
-          do_log(2,"Cached spam check expired, TTL = $ttl s");
-          $spam_presence_checked  = 0;
-        }
-      }
-      if ($virus_presence_checked) {
-        $av_output = $cache_entry->{'VO'};
-        @virusname = @{$cache_entry->{'VN'}};
-        @detecting_scanners = @{$cache_entry->{'VD'}};
-        $virus_dejavu = 1;
-      }
-      if ($banned_filename_checked) {
-        @banned_filename = @{$cache_entry->{'FB'}};
-        $banned_dsn_suppress = $cache_entry->{'FS'};
-      }
-      ($spam_level, $spam_status, $spam_report) = @$cache_entry{'SL','SS','SR'}
-        if $spam_presence_checked;
-      do_log(1,sprintf("cached %s from <%s> (%s,%s,%s)",
-                       $body_digest, $msginfo->sender,
-                       $banned_filename_checked, $virus_presence_checked,
-                       $spam_presence_checked));
-      snmp_count('CacheHitsVirusCheck')   if $virus_presence_checked;
-      snmp_count('CacheHitsVirusMsgs')    if @virusname;
-      snmp_count('CacheHitsSpamCheck')    if $spam_presence_checked;
-      snmp_count('CacheHitsSpamMsgs')     if $spam_level >= 6;  # a hack
-#     snmp_count('CacheHitsBannedCheck')  if $banned_filename_checked;
-#     snmp_count('CacheHitsBannedMsgs')   if @banned_filename;
-      do_log(5,sprintf("cache entry age: %s c=%s a=%s",
-                  (@virusname ? 'V' : $spam_level > 5 ? 'S' : '.'),
-                  $cache_entry->{'ctime'}, $cache_entry->{'atime'} ));
-    }  # if defined $cache_entry
+    # Results of earlier checks are not reused;
+    # every message is checked on its own.
 
     # need to do banned files check?
     my($will_do_banned_checking) = $enable_banned_files_checking && !$oversized;
     if (!$oversized && $enable_banned_files_checking) {
         $will_do_banned_checking =  # banned name checking will be needed?
-           !$banned_filename_checked &&
            (@{ca('banned_filename_maps')} || cr('banned_namepath_re')) &&
            grep {!lookup(0,$_, @{ca('bypass_banned_checks_maps')})} @recips;
     }
@@ -9370,7 +9543,7 @@ sub check_mail($$$$) {
     my($will_do_virus_scanning) = $enable_virus_checking && !$oversized;
     if (!$oversized && $enable_virus_checking) {
         my($will_do_virus_scanning) =   # virus scanning will be needed?
-           !$virus_presence_checked && $extra_code_antivirus &&
+           $extra_code_antivirus &&
            grep {!lookup(0,$_, @{ca('bypass_virus_checks_maps')})} @recips;
     }
 
@@ -9381,14 +9554,32 @@ sub check_mail($$$$) {
 
     if ($will_do_parts_decoding) {
        $which_section = "mime_decode-1";
-       my($ent); ($ent,$mime_err) = mime_decode($fh, $tempdir, $parts_root);
+       my($ent);
+       eval { ($ent,$mime_err) = mime_decode($fh, $tempdir, $parts_root) };
+       if ($@ ne '') {
+         my($err) = $@; chomp($err);
+         # A message with more MIME parts than we are willing to handle is
+         # dealt with like one which exceeds a limit while being unpacked:
+         # it is put on hold, with only its header section at hand. This is
+         # done only if the virus checks below are going to act on the hold;
+         # otherwise the message is refused temporarily, as it always was.
+         die "$err\n"  if $err !~ /^Maximum number of files.*exceeded/ &&
+                          $err !~ /^Exceeded storage quota/;
+         die "$err\n"  if !$enable_virus_checking || !$extra_code_antivirus ||
+                          !grep {!lookup(0,$_,@{ca('bypass_virus_checks_maps')})}
+                                @recips;
+         $hold = $err;
+         $ent = header_only_entity($fh);
+       }
        $msginfo->mime_entity($ent);
        prolong_timer($which_section);
 
-       # decoding parts can take a lot of time!
-       snmp_count('OpsDec');
-       ($hold,$any_undecipherable) =
-         Amavis::Unpackers::decompose_mail($tempdir,$file_generator_object);
+       if ($hold eq '') {
+         # decoding parts can take a lot of time!
+         snmp_count('OpsDec');
+         ($hold,$any_undecipherable) =
+           Amavis::Unpackers::decompose_mail($tempdir,$file_generator_object);
+       }
     }
 
     # need to do bad header check?
@@ -9413,14 +9604,10 @@ sub check_mail($$$$) {
        }
        push(@banned_filename, @$banned_part_descr_ref);
     }
-    $cache_entry->{'FB'} = \@banned_filename;
-    $cache_entry->{'FS'} = $banned_dsn_suppress;
 
     # do virus check if necessary
     if (!$oversized && $enable_virus_checking) {
-       if ($virus_presence_checked) {
-         do_log(5, "virus_presence cached, skipping virus_scan");
-       } elsif (!$extra_code_antivirus) {
+       if (!$extra_code_antivirus) {
          do_log(5, "no anti-virus code loaded, skipping virus_scan");
        } elsif (!grep {!lookup(0,$_,@{ca('bypass_virus_checks_maps')})} @recips) {
          do_log(5, "bypassing of virus checks requested");
@@ -9428,7 +9615,6 @@ sub check_mail($$$$) {
          # Decoding limits were exceeded, so the contents can not be scanned
          # reliably. Report the message under a synthetic name so that it
          # is handled like an infected one rather than passed on unscanned.
-         # The result is intentionally not stored in the cache entry.
          do_log(0, "NOTICE: Virus scanning skipped: $hold");
          $will_do_virus_scanning = 0;
          $unscannable = 1;
@@ -9464,9 +9650,10 @@ sub check_mail($$$$) {
            $newpart_obj->type_declared('message/rfc822');
          }
          $which_section = "virus_scan";
-         # some virus scanners behave badly if interrupted,
-         # so for now just turn off the timer
-         my($remaining_time) = alarm(0);  # check time left, stop timer
+         # The timer stays on during the scan, so that a scanner which
+         # hangs can not hold up this process for good. A command line
+         # scanner still running when the time is up gets killed.
+         prolong_timer('before virus_scan');  # at least a minute for the scan
          my($av_ret);
          eval {
            my($vn, $ds);
@@ -9474,7 +9661,9 @@ sub check_mail($$$$) {
              Amavis::AV::virus_scan($tempdir, $child_task_count==1, $parts_root);
            @virusname = @$vn; @detecting_scanners = @$ds;  # copy
          };
-         prolong_timer($which_section, $remaining_time);   # restart timer
+         my($scan_err) = $@;
+         prolong_timer($which_section)  if $scan_err eq '';
+         $@ = $scan_err;
          if ($@ ne '') {
            chomp($@);
            # A scan which did not complete (including a timeout) says
@@ -9488,9 +9677,18 @@ sub check_mail($$$$) {
          }
          snmp_count('OpsVirusCheck');
          defined($av_ret) or die "All virus scanners failed!";
-         @$cache_entry{'Vt','VO','VN','VD'} =
-           ($now, $av_output, \@virusname, \@detecting_scanners);
          $virus_presence_checked = 1;
+         if (!@virusname) {
+           # nothing found, but can the parts we looked at be trusted?
+           my($why) = mime_ambiguity($msginfo->mime_entity);
+           if (defined $why) {
+             do_log(0, "NOTICE: ambiguous MIME structure: $why");
+             $unscannable = 1;
+             @virusname = (UNSCANNABLE_AMBIGUOUS);
+             @detecting_scanners = ('maiad');
+             $av_output = UNSCANNABLE_AMBIGUOUS . ": $why\n";
+           }
+         }
          if (defined $snmp_db && @virusname) {
            $which_section = "read_counters";
            $virus_dejavu = 1  if !grep {$_==0}  # none with counter zero or undef
@@ -9530,6 +9728,7 @@ sub check_mail($$$$) {
     $msginfo->sender_source($sender_source);    # save it
 
     # spam check if necessary
+    my($spam_results,$spam_best);  # all results, and the highest-scoring
     if (!$oversized && $enable_spam_checking) {
        if (!$extra_code_antispam) {
          do_log(5, "no anti-spam code loaded, skipping spam_scan");
@@ -9544,28 +9743,65 @@ sub check_mail($$$$) {
          section_time($which_section);
          if ($all_wbl) {
            do_log(5, "sender white/blacklisted, skipping spam_scan");
-         } elsif ($spam_presence_checked) {
-           do_log(5, "spam_presence cached, skipping spam_scan");
          } else {
            $which_section = "spam_scan";
+           # With a Bayes database for each account: the account each
+           # recipient's address belongs to in its own right, or a note on
+           # why that recipient is scanned with the site-wide database
+           my($bayes_ids,$bayes_notes);
+           if (Amavis::SpamControl::per_user_bayes()) {
+             ($bayes_ids,$bayes_notes) = ([],[]);
+             for my $r (@{$msginfo->per_recip_data}) {
+               my($id,$note);
+               if ($r->recip_done) {
+                 $note = 'already dealt with';
+               } elsif ($r->recip_whitelisted_sender ||
+                        $r->recip_blacklisted_sender) {
+                 $note = 'sender listed';  # the score will not be used
+               } elsif (lookup(0,$r->recip_addr,
+                               @{ca('bypass_spam_checks_maps')})) {
+                 $note = 'spam checks off';
+               } else {
+                 $id = maia_get_own_account_id($dbh, $r->recip_addr,
+                         $system_default_user_is_local,
+                         $local_domains_ldap, \%local_domains,
+                         \@local_domains_acl, $local_domains_re);
+               }
+               push(@$bayes_ids,$id);  push(@$bayes_notes,$note);
+             }
+           }
+           $spam_results = Amavis::SpamControl::spam_scan(
+                             $conn, $msginfo, $av_status,
+                             $bayes_ids, $bayes_notes);
+           # each result goes to the recipients it applies to
+           my($per_recip_data) = $msginfo->per_recip_data;
+           for my $h (@$spam_results) {
+             for my $r (@$per_recip_data[split(/,/, $h->{recip_ind_list})]) {
+               $r->spam_level($h->{spam_level});
+               $r->spam_status($h->{spam_status});
+               $r->spam_report($h->{spam_report});
+               $r->spam_autolearn($h->{autolearn_status});
+             }
+           }
+           # message-wide values, for code that does not work recipient
+           # by recipient: those of the result with the highest score.
+           # With one result they equal every recipient's.
+           for my $h (@$spam_results) {
+             $spam_best = $h
+               if !defined $spam_best ||
+                  (defined $h->{spam_level} &&
+                   (!defined $spam_best->{spam_level} ||
+                    $h->{spam_level} > $spam_best->{spam_level}));
+           }
            ($spam_level, $spam_status, $spam_report, $autolearn_status) =
-             Amavis::SpamControl::spam_scan($conn, $msginfo, $av_status);
+             @{$spam_best}{qw(spam_level spam_status
+                              spam_report autolearn_status)};
            prolong_timer($which_section);
            snmp_count('OpsSpamCheck');
-           @$cache_entry{'St','SL','SS','SR'} =
-             ($now, $spam_level, $spam_status, $spam_report);
            $spam_presence_checked = 1;
          }
        }
     }
-
-    # store to cache
-    $cache_entry->{'atime'} = $now_utc_iso8601;   # update accessed timestamp
-    $body_digest_cache->set($body_digest,$cache_entry,
-                            $now_utc_iso8601,$expires_utc_iso8601)
-      if $body_digest_cache && defined $body_digest;
-    $cache_entry = undef;  # discard the object, it is no longer needed
-    section_time('update_cache');
 
     snmp_count("virus.byname.$_")  for @virusname;
 
@@ -9575,10 +9811,29 @@ sub check_mail($$$$) {
     }
 
     # write mail to maia_mail table
-    $mail_id = maia_store_mail($dbh, $msginfo, $oversized, $enable_stats_tracking,
-                               $system_default_user_is_local,
-    		               $local_domains_ldap, \%local_domains,
-                               \@local_domains_acl, $local_domains_re);
+    if (!defined $spam_results || @$spam_results < 2) {
+      $mail_id = maia_store_mail($dbh, $msginfo, undef, $oversized, $enable_stats_tracking,
+                                 $system_default_user_is_local,
+                                 $local_domains_ldap, \%local_domains,
+                                 \@local_domains_acl, $local_domains_re);
+      # the item each recipient's quarantine or cache entry refers to
+      $_->maia_mail_id($mail_id)  for @{$msginfo->per_recip_data};
+    } else {
+      # Recipients were scanned in groups, each with its own results, and
+      # an item holds one score: so there is an item for each group, with
+      # that group's recipients. $mail_id, for code that does not work
+      # recipient by recipient, is the item of the highest-scoring result.
+      for my $h (@$spam_results) {
+        my(@group) =
+          @{$msginfo->per_recip_data}[split(/,/, $h->{recip_ind_list})];
+        my($id) = maia_store_mail($dbh, $msginfo, \@group, $oversized, $enable_stats_tracking,
+                                  $system_default_user_is_local,
+                                  $local_domains_ldap, \%local_domains,
+                                  \@local_domains_acl, $local_domains_re);
+        $_->maia_mail_id($id)  for @group;
+        $mail_id = $id  if $h == $spam_best;
+      }
+    }
 
     # SECOND: now that we know what we got, decide what to do with it
 
@@ -9605,19 +9860,19 @@ sub check_mail($$$$) {
 	if ($maia_user_id > 0) {
 	    if ($enable_virus_checking && @virusname) {
 	        if ($enable_stats_tracking) {
-		    maia_record_viruses($dbh, $mail_id, @virusname);
+		    maia_record_viruses($dbh, $r->maia_mail_id, @virusname);
 		}
 		$mail_type = "V";
-		maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+		maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
 	    } elsif ($enable_banned_files_checking && @banned_filename) {
 	        if ($enable_stats_tracking) {
-	            maia_record_banned_files($dbh, $mail_id, @banned_filename);
+	            maia_record_banned_files($dbh, $r->maia_mail_id, @banned_filename);
 	        }
 	        $mail_type = "F";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
@@ -9655,7 +9910,7 @@ sub check_mail($$$$) {
           # an item which merely could not be scanned is always kept in
           # quarantine, whatever the recipient's discard setting is
           if ($maia_user_id > 0 && !$unscannable) {
-	      maia_discard_if_requested($dbh, $mail_id, $maia_user_id, 
+	      maia_discard_if_requested($dbh, $r->maia_mail_id, $maia_user_id, 
                                         $r->recip_addr, $mail_type);
           }
         }
@@ -9673,6 +9928,9 @@ sub check_mail($$$$) {
       my($final_destiny) = c('final_spam_destiny');
       for my $r (@{$msginfo->per_recip_data}) {
         next  if $r->recip_done;  # already dealt with
+        # this recipient's own spam check results
+        my($spam_level, $spam_status, $autolearn_status) =
+          ($r->spam_level, $r->spam_status, $r->spam_autolearn);
 
         $maia_user_id = maia_get_recipient_id($dbh, $r->recip_addr,
 	                                      $system_default_user_is_local,
@@ -9683,7 +9941,7 @@ sub check_mail($$$$) {
 	    # Sender is whitelisted
 	    if ($r->recip_whitelisted_sender) {
 	        $mail_type = "W";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
@@ -9705,17 +9963,17 @@ sub check_mail($$$$) {
         if ($maia_user_id > 0) {
 	    if ($r->recip_blacklisted_sender) {
 	        $mail_type = "L";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 		                     $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
 	    } else {
 	        if ($enable_stats_tracking) {
-	            maia_record_tests($dbh, $mail_id, $spam_status, 
+	            maia_record_tests($dbh, $r->maia_mail_id, $spam_status, 
                                       $spam_level, $autolearn_status);
 		}
 	        $mail_type = "S";
-	        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                      $enable_stats_tracking,
 	                             $enable_false_negative_management,
                                      $enable_spamtraps, $mail_type);
@@ -9743,7 +10001,7 @@ sub check_mail($$$$) {
                             ) . ", id=$am_id");
           $r->recip_done(1);
           if ($maia_user_id > 0) {
-	      maia_discard_if_requested($dbh, $mail_id, $maia_user_id, 
+	      maia_discard_if_requested($dbh, $r->maia_mail_id, $maia_user_id, 
                                         $r->recip_addr, $mail_type);
           }
         }
@@ -9779,7 +10037,7 @@ sub check_mail($$$$) {
                                                 $local_domains_re);
           if ($maia_user_id > 0) {
 	      $mail_type = "B";
-	      maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+	      maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                    $enable_stats_tracking,
                                    $enable_false_negative_management,
                                    $enable_spamtraps, $mail_type);
@@ -9798,7 +10056,7 @@ sub check_mail($$$$) {
                       ) . ", id=$am_id - $reason");
             $r->recip_done(1);
             if ($maia_user_id > 0) {
-                maia_discard_if_requested($dbh, $mail_id, $maia_user_id, 
+                maia_discard_if_requested($dbh, $r->maia_mail_id, $maia_user_id, 
                                           $r->recip_addr, $mail_type);
             }
             $any_badh++;
@@ -9868,6 +10126,9 @@ sub check_mail($$$$) {
         # any recipient not marked as 'done' will receive the mail as 'H'am
         for my $r (@{$msginfo->per_recip_data}) {
             next if $r->recip_done;
+            # this recipient's own spam check results
+            my($spam_level, $spam_status, $autolearn_status) =
+              ($r->spam_level, $r->spam_status, $r->spam_autolearn);
             $maia_user_id = maia_get_recipient_id($dbh, $r->recip_addr,
                                                   $system_default_user_is_local,
                                                   $local_domains_ldap, 
@@ -9877,7 +10138,7 @@ sub check_mail($$$$) {
             if ($maia_user_id > 0) {
 
                 if ($enable_stats_tracking) {
-                    maia_record_tests($dbh, $mail_id, $spam_status, 
+                    maia_record_tests($dbh, $r->maia_mail_id, $spam_status, 
                                       $spam_level, $autolearn_status);
                 }
 
@@ -9887,7 +10148,7 @@ sub check_mail($$$$) {
 	            defined $spam_level && $spam_level >=
                     lookup(0,$r->recip_addr, @{ca('spam_tag2_level_maps')}) &&
                     $spam_level < lookup(0,$r->recip_addr, @{ca('spam_kill_level_maps')})) {
- 	            maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+ 	            maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                          $enable_stats_tracking,
                                          $enable_false_negative_management,
                                          $enable_spamtraps, "P");
@@ -9899,12 +10160,12 @@ sub check_mail($$$$) {
 
                         # User has requested that no ham be cached for him
                         do_log(3, sprintf("Maia: [check_mail] Not caching ham at the request of user %ld", $maia_user_id));
-                        maia_delete_mail_recipient_reference($dbh, $mail_id,
+                        maia_delete_mail_recipient_reference($dbh, $r->maia_mail_id,
                                                              $maia_user_id);
 
                     } else {
 
-                        maia_set_mail_status($dbh, $mail_id, $maia_user_id,
+                        maia_set_mail_status($dbh, $r->maia_mail_id, $maia_user_id,
                                              $enable_stats_tracking,
 		                             $enable_false_negative_management,
                                              $enable_spamtraps, "H");
@@ -10067,7 +10328,8 @@ sub check_mail($$$$) {
         else { do_log(1, "NOTICE: $msg, mail intentionally dropped") }
         $msginfo->dsn_sent(2);  # pretend the message was bounced
       } elsif (defined $spam_level &&
-               !grep { $spam_level + $_->recip_score_boost <
+               !grep { !defined $_->spam_level ||
+                       $_->spam_level + $_->recip_score_boost <
                        lookup(0,$_->recip_addr,
                               @{ca('spam_dsn_cutoff_level_maps')}) }
                      @{$msginfo->per_recip_data} ) {
@@ -10155,6 +10417,7 @@ sub check_mail($$$$) {
         # that a per-recipient expansion semantics is expected
         $mybuiltins{'.'}++;
         my($recip) = $r->recip_addr;
+        my($spam_level)  = $r->spam_level;  # this recipient's own score
         my($smtp_resp)   = $r->recip_smtp_response;
         my($qrecip_addr) = scalar(qquote_rfc2821_local($recip));
         $mybuiltins{'D'} = $mybuiltins{'O'} = $mybuiltins{'N'} = undef;
@@ -10208,9 +10471,19 @@ sub check_mail($$$$) {
     section_time('update_snmp');
 
   };  # end eval
+  # every mail item stored for this message (an undefined id is passed
+  # on once, as before; both routines below ignore it)
+  my(%seen_mail_id);
+  my(@mail_ids) = grep { !$seen_mail_id{defined $_ ? $_ : ''}++ }
+                       ($mail_id, map { $_->maia_mail_id }
+                                      @{$msginfo->per_recip_data});
   if ($@ ne '') {
     chomp($@);
-    $preserve_evidence = 1;
+    my($timed_out) = $@ =~ /\btimed out\z/ ? 1 : 0;
+    # a timeout has been acted upon here, the timer need not come back;
+    # the message stays with the MTA, so there is no evidence to preserve
+    alarm(0)  if $timed_out;
+    $preserve_evidence = 1  if !$timed_out;
     my($msg) = "$which_section FAILED: $@";
     do_log(-2, "TROUBLE in check_mail: $msg");
     $smtp_resp = "451 4.5.0 Error in processing, id=$am_id, $msg";
@@ -10219,9 +10492,9 @@ sub check_mail($$$$) {
       next  if $r->recip_done;
       $r->recip_smtp_response($smtp_resp); $r->recip_done(1);
     }
-    maia_delete_mail($dbh, $mail_id);
+    maia_delete_mail($dbh, $_)  for @mail_ids;
   } else {
-    maia_cleanup($dbh, $mail_id);
+    maia_cleanup($dbh, $_)  for @mail_ids;
   }
   maia_disconnect($dbh);
   # evidence is preserved in case of trouble only if that is allowed
@@ -10256,6 +10529,23 @@ sub check_mail($$$$) {
 # e.g. to construct notifications. While at it, also get us some additional
 # information on sender from the header.
 #
+# Returns a MIME entity which holds just the header section of the message
+# on the given file handle. It stands in for the fully parsed entity when a
+# message has too many parts to be parsed, so that the header fields stay
+# available to the code which deals with the message afterwards.
+sub header_only_entity($) {
+  my($fh) = @_;
+  $fh->seek(0,0) or die "Can't rewind mail file: $!";
+  my(@lines); my($line);
+  while (defined($line = $fh->getline)) {
+    last  if $line =~ /^\r?\n\z/;
+    push(@lines, $line);
+  }
+  my($entity) = MIME::Entity->new;
+  $entity->head(MIME::Head->new(\@lines));
+  $entity;
+}
+
 sub ensure_mime_entity($$$$$) {
   my($msginfo, $fh, $tempdir, $virusname_list, $parts_root) = @_;
   if (!defined($msginfo->mime_entity)) {
@@ -10331,6 +10621,10 @@ sub add_forwarding_header_edits_per_recip($$$$$$$$$$$) {
   my($first) = 1; my($cluster_key); my($cluster_full_spam_status);
   for my $r (@per_recip_data) {
     my($recip) = $r->recip_addr;
+    # this recipient's own spam check results; recipients whose results
+    # differ get different X-Spam-Status and so fall in different clusters
+    my($spam_level, $spam_status, $spam_report) =
+      ($r->spam_level, $r->spam_status, $r->spam_report);
     my($is_local,$blacklisted,$whitelisted,$boost,$tag_level,$tag2_level,
        $do_tag_virus_checked,$do_tag_virus,$do_tag_banned,$do_tag_badh,
        $do_tag,$do_tag2,$do_subj,$do_subj_u,$subject_tag,$subject_tag2);
@@ -10926,7 +11220,7 @@ sub find_external_programs($) {
   my($path_list_ref) = @_;
   for my $f (qw($file $arc $gzip $bzip2 $lzop $lha $unarj $uncompress
                 $unfreeze $unrar $zoo $pax $cpio $ar $rpm2cpio $cabextract
-                $ripole $dspam))
+                $ripole $dspam $sevenzip))
   {
     my($g) = $f;
     $g =~ s/\$/Amavis::Conf::/;
@@ -10940,6 +11234,17 @@ sub find_external_programs($) {
               $daemon_chroot_dir ne '' ? "(chroot: $daemon_chroot_dir/) " : '',
               $found));
     }
+  }
+  if (!defined $Amavis::Conf::pax) {
+    # cpio and rpm archives are left to 7-Zip, if the full program is there
+    # (7za and 7zr do not read them); $sevenzip comes with the 7-Zip decoder
+    my($sz) = $Amavis::Conf::sevenzip;
+    my($by_7zip) = defined $sz && $sz ne '' && $sz !~ m{(?:^|/)7z[ar](?:\s|\z)};
+    do_log(-1, 'No $pax: tar archives will be read with Archive::Tar, '.
+               'cpio and rpm archives '.
+               ($by_7zip ? 'will be unpacked with 7-Zip'
+                         : 'will not be unpacked').
+               ' ($cpio is not used for unpacking)');
   }
   # map program name hints to full paths
   my($tier) = 'primary';  # primary, secondary, ...   av scanners
@@ -11233,7 +11538,7 @@ $Amavis::Conf::notify_spam_admin_templ  = '';  # not used
 $Amavis::Conf::notify_spam_recips_templ = '';  # not used
 do { local($/) = "__DATA__\n";   # set line terminator to this string
   chomp($_ = <Amavis::DATA>)  for (
-    $extra_code_db, $extra_code_cache,
+    $extra_code_db,
     $extra_code_sql, $extra_code_ldap,
     $extra_code_in_amcl, $extra_code_in_smtp,
     $extra_code_antivirus, $extra_code_antispam, $extra_code_unpackers,
@@ -11332,11 +11637,6 @@ if (!$enable_db) { $extra_code_db = undef }
 else {
   eval $extra_code_db or die "Problem in Amavis::DB or Amavis::DB::SNMP code: $@";
   $extra_code_db = 1;         # release memory occupied by the source code
-}
-if (!$enable_global_cache || !$extra_code_db) { $extra_code_cache = undef }
-else {
-  eval $extra_code_cache or die "Problem in the Amavis::Cache code: $@";
-  $extra_code_cache = 1;      # release memory occupied by the source code
 }
 if (!@lookup_sql_dsn) { $extra_code_sql = undef }
 else {
@@ -11718,7 +12018,9 @@ sub init($) {
   my($predelete) = @_;  # delete existing db files first?
   my($name) = $db_home;
   $name = "$daemon_chroot_dir $name"  if $daemon_chroot_dir ne '';
-  if ($predelete) {     # delete old database files
+  if ($predelete) {     # delete old database files; this includes cache.db
+                        # and cache-expiry.db of the former result cache,
+                        # which are no longer created
     local(*DIR); my($f);
     opendir(DIR,$db_home) or die "Can't open directory $name: $!";
     while (defined($f = readdir(DIR))) {
@@ -11735,13 +12037,6 @@ sub init($) {
   defined $env or die "BDB bad db env. at $db_home: $BerkeleyDB::Error, $!.";
   do_log(0, sprintf("Creating db in %s/; BerkeleyDB %s, libdb %s",
                     $name, BerkeleyDB->VERSION, $BerkeleyDB::db_version));
-  my($dbc) = BerkeleyDB::Hash->new(
-    -Filename=>'cache.db', -Flags=>DB_CREATE, -Env=>$env );
-  defined $dbc or die "BDB no dbC: $BerkeleyDB::Error, $!.";
-  my($dbq) = BerkeleyDB::Queue->new(
-    -Filename=>'cache-expiry.db', -Flags=>DB_CREATE, -Env=>$env,
-    -Len=>15+1+32 );  # '-ExtentSize' needs DB 3.2.x, e.g. -ExtentSize=>2
-  defined $dbq or die "BDB no dbQ: $BerkeleyDB::Error, $!.";
   my($dbs) = BerkeleyDB::Hash->new(
     -Filename=>'snmp.db', -Flags=>DB_CREATE, -Env=>$env );
   defined $dbs or die "BDB no dbS: $BerkeleyDB::Error, $!.";
@@ -11750,7 +12045,7 @@ sub init($) {
   defined $dbn or die "BDB no dbN: $BerkeleyDB::Error, $!.";
 
   Amavis::DB::SNMP::put_initial_snmp_data($dbs);
-  for my $db ($dbc, $dbq, $dbs, $dbn)
+  for my $db ($dbs, $dbn)
     { $db->db_close==0 or die "BDB db_close: $BerkeleyDB::Error, $!." }
 }
 
@@ -11765,143 +12060,6 @@ sub new {
   bless \$env, $class;
 }
 sub get_db_env { my($self) = shift; $$self }
-
-1;
-
-__DATA__
-#
-package Amavis::Cache;
-# offer an 'IPC::Cache'-compatible interface to a BerkeleyDB-based cache.
-# Replaces methods new,get,set of the memory-based cache.
-use strict;
-use re 'taint';
-
-BEGIN {
-  import Amavis::Util qw(ll do_log);
-}
-
-use BerkeleyDB;
-
-BEGIN {
-  use Exporter ();
-  use vars qw(@ISA @EXPORT @EXPORT_OK %EXPORT_TAGS $VERSION);
-  $VERSION = '2.0342';
-  @ISA = qw(Exporter);
-}
-
-# open existing databases (called by each child process);
-# if $db_env is undef a memory-based cache is created, otherwise use BerkeleyDB
-sub new {
-  my($class,$db_env) = @_;
-  my($dbc,$dbq,$mem_cache);
-  if (!defined($db_env)) {
-    do_log(1,"BerkeleyDB not available, using memory-based local cache");
-    $mem_cache = {};
-  } else {
-    my($env) = $db_env->get_db_env;
-    defined $env or die "BDB bad db env.: $BerkeleyDB::Error, $!.";
-    $dbc = BerkeleyDB::Hash->new(-Filename=>'cache.db', -Env=>$env);
-    defined $dbc or die "BDB no dbC: $BerkeleyDB::Error, $!.";
-    $dbq = BerkeleyDB::Queue->new(-Filename=>'cache-expiry.db', -Env=>$env,
-      -Len=>15+1+32);  # '-ExtentSize' needs DB 3.2.x, e.g. -ExtentSize=>2
-    defined $dbq or die "BDB no dbQ: $BerkeleyDB::Error, $!.";
-  }
-  bless {'db_cache'=>$dbc, 'db_queue'=>$dbq, 'mem_cache'=>$mem_cache}, $class;
-}
-
-sub DESTROY {
-  my($self) = shift;
-  eval { do_log(5,"Amavis::Cache called") };
-  for my $db ($self->{'db_cache'}, $self->{'db_queue'}) {
-    if (defined $db) {
-      eval { $db->db_close==0 or die "db_close: $BerkeleyDB::Error, $!." };
-      if ($@ ne '') { warn "BDB C+Q DESTROY $@" }
-      $db = undef;
-    }
-  }
-}
-
-# purge expired entries from the queue head and enqueue new entry at the tail
-sub enqueue {
-  my($self,$str,$now_utc_iso8601,$expires_utc_iso8601) = @_;
-  my($db) = $self->{'db_cache'};  my($dbq) = $self->{'db_queue'};
-  local($1,$2); my($stat,$key,$val); $key = '';
-  my($qcursor) = $dbq->db_cursor(DB_WRITECURSOR);
-  defined $qcursor or die "BDB Q db_cursor: $BerkeleyDB::Error, $!.";
-  while ( ($stat=$qcursor->c_get($key,$val,DB_NEXT)) == 0 ) {
-    if ($val !~ /^([^ ]+) (.*)\z/s) {
-      do_log(-2,"WARN: queue head invalid, deleting: $val");
-    } else {
-      my($t,$digest) = ($1,$2);
-      last  if $t ge $now_utc_iso8601;
-      my($cursor) = $db->db_cursor(DB_WRITECURSOR);
-      defined $cursor or die "BDB C db_cursor: $BerkeleyDB::Error, $!.";
-      my($v); my($st1) = $cursor->c_get($digest,$v,DB_SET);
-      $st1==0 || $st1==DB_NOTFOUND or die "BDB C c_get: $BerkeleyDB::Error, $!.";
-      if ($st1==0 && $v=~/^([^ ]+) /s) {  # record exists and appears valid
-         if ($1 ne $t) {
-           do_log(5,"enqueue: not deleting: $digest, was refreshed since");
-         } else {  # its expiration time correspond to timestamp in the queue
-           do_log(5,"enqueue: deleting: $digest");
-           my($st2) = $cursor->c_del;     # delete expired entry from the cache
-           $st2==0 || $st2==DB_KEYEMPTY
-             or die "BDB C c_del: $BerkeleyDB::Error, $!.";
-         }
-      }
-      $cursor->c_close==0 or die "BDB C c_close: $BerkeleyDB::Error, $!.";
-    }
-    my($st3) = $qcursor->c_del;
-    $st3==0 || $st3==DB_KEYEMPTY or die "BDB Q c_del: $BerkeleyDB::Error, $!.";
-  }
-  $stat==0 || $stat==DB_NOTFOUND or die "BDB Q c_get: $BerkeleyDB::Error, $!.";
-  $qcursor->c_close==0 or die "BDB Q c_close: $BerkeleyDB::Error, $!.";
-  # insert new expiration request in the queue
-  $dbq->db_put($key, "$expires_utc_iso8601 $str", DB_APPEND) == 0
-    or die "BDB Q db_put: $BerkeleyDB::Error, $!.";
-  # syncing would only be worth doing if we would want the cache to persist
-  # across restarts - but we scratch the databases to avoid rebuild worries
-# $stat = $dbq->db_sync();
-# $stat==0 or warn "BDB Q db_sync, status $stat: $BerkeleyDB::Error, $!.";
-# $stat = $db->db_sync();
-# $stat==0 or warn "BDB C db_sync, status $stat: $BerkeleyDB::Error, $!.";
-}
-
-sub get {
-  my($self,$key) = @_;
-  my($val); my($db) = $self->{'db_cache'};
-  if (!defined($db)) {
-    $val = $self->{'mem_cache'}{$key};  # simple local memory-based cache
-  } else {
-    my($stat) = $db->db_get($key,$val);
-    $stat==0 || $stat==DB_NOTFOUND
-      or die "BDB C c_get: $BerkeleyDB::Error, $!.";
-    local($1,$2);
-    if ($stat==0 && $val=~/^([^ ]+) (.*)/s) { $val = $2 } else { $val = undef }
-  }
-  thaw($val);
-}
-
-sub set {
-  my($self,$key,$obj,$now_utc_iso8601,$expires_utc_iso8601) = @_;
-  my($db) = $self->{'db_cache'};
-  if (!defined($db)) {
-    $self->{'mem_cache'}{$key} = freeze($obj);
-  } else {
-    my($cursor) = $db->db_cursor(DB_WRITECURSOR);
-    defined $cursor or die "BDB C db_cursor: $BerkeleyDB::Error, $!.";
-    my($val); my($stat) = $cursor->c_get($key,$val,DB_SET);
-    $stat==0 || $stat==DB_NOTFOUND
-      or die "BDB C c_get: $BerkeleyDB::Error, $!.";
-    $cursor->c_put($key, $expires_utc_iso8601.' '.freeze($obj),
-                   $stat==0 ? DB_CURRENT : DB_KEYLAST ) == 0
-      or die "BDB C c_put: $BerkeleyDB::Error, $!.";
-    $cursor->c_close==0 or die "BDB C c_close: $BerkeleyDB::Error, $!.";
-  # $stat = $db->db_sync();  # only worth doing if cache were persistent
-  # $stat==0 or warn "BDB C db_sync, status $stat: $BerkeleyDB::Error, $!.";
-    $self->enqueue($key,$now_utc_iso8601,$expires_utc_iso8601);
-  }
-  $obj;
-}
 
 1;
 
@@ -12937,6 +13095,7 @@ BEGIN {
   @ISA = qw(Exporter);
 }
 use Errno qw(ENOENT EACCES);
+use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
 use MIME::Base64;
 
 BEGIN {
@@ -13002,10 +13161,34 @@ sub DESTROY {
 sub prepare_tempdir($) {
   my($self) = @_;
   if (! defined $self->{tempdir_pers} ) {
-    # invent a name for a temporary directory for this child, and create it
-    my($now_iso8601) = iso8601_timestamp(time,1);  # or: iso8601_utc_timestamp
-    $self->{tempdir_pers} = sprintf("%s/maia-%s-%05d",
-                                    $TEMPBASE, $now_iso8601, $$);
+    # invent a name for a temporary directory for this child, and create it.
+    # The name ends in a random part, so that it is never the name of a
+    # directory which was left behind with its contents kept as evidence.
+    #
+    # The directory is made with mkdir alone, without a chmod afterwards (as
+    # File::Temp would do): where $TEMPBASE has the set-group-ID bit, so that
+    # a virus scanner running in another group can get at the files, mkdir
+    # hands that bit and the group on to the new directory, and from there
+    # to the directories below it. A chmod would take the bit away again.
+    my($dirbase) = sprintf("%s/maia-%s-%05d-", $TEMPBASE,
+                           iso8601_timestamp(time,1), $$);
+    my(@chars) = ('a'..'z', 'A'..'Z', '0'..'9');
+    my($newdir);
+    for my $attempt (1..20) {
+      my($candidate) = $dirbase . join('', map { $chars[rand @chars] } 1..8);
+      if (mkdir($candidate,0750)) { $newdir = $candidate; last }
+      $!{EEXIST} or die "Can't create directory $candidate: $!";
+    }
+    defined $newdir
+      or die "Can't create a temporary directory ${dirbase}XXXXXXXX, ".
+             "all names tried are taken";
+    do_log(4,"prepare_tempdir: created directory $newdir");
+    my(@st) = lstat($newdir);
+    @st or die "Failed to access directory $newdir: $!";
+    $self->{tempdir_pers} = $newdir;
+    ($self->{tempdir_dev},$self->{tempdir_ino}) = @st;
+    $self->{tempdir_empty} = 1;
+    section_time('mkdir tempdir');
   }
   my($dname) = $self->{tempdir_pers};
   my(@stat_list) = lstat($dname); my($errn) = @stat_list ? 0 : 0+$!;
@@ -13028,19 +13211,36 @@ sub prepare_tempdir($) {
   my($fname) = $dname . '/email.txt';
   @stat_list = lstat($fname); $errn = @stat_list ? 0 : 0+$!;
   if (!$errn && ! -f _) {  # exists, but is not a regular file !?
+    $self->{fh_pers} = undef;
     die "prepare_tempdir: $fname is not a regular file!!!";
-  } elsif ($self->{fh_pers} && !$errn && -f _) {
+  } elsif ($self->{fh_pers} && $errn == ENOENT) {
+    # the file we hold open is gone from the directory
+    do_log(1,"prepare_tempdir: $fname is missing, won't re-use its handle");
+    $self->{fh_pers} = undef;
+  } elsif ($self->{fh_pers} && !$errn) {
     my($dev,$ino) = @stat_list;
-    if ($dev != $self->{file_dev} || $ino != $self->{file_ino}) {
-      do_log(-1,"prepare_tempdir: $fname is no longer the same file!!!");
-      ($self->{file_dev}, $self->{file_ino}) = @stat_list;
+    # inode numbers too large for a native integer come as strings of
+    # digits (perl 5.28): compare them as strings
+    if ($dev != $self->{file_dev} || $ino ne $self->{file_ino}) {
+      # may happen if some user code has replaced the file
+      $self->{fh_pers} = undef;
+      do_log(1,"prepare_tempdir: $fname is no longer the same file, ".
+               "won't re-use it, deleting");
+      unlink($fname) or die "Can't remove file $fname: $!";
     }
+  }
+  if ($self->{fh_pers}) {  # rewind and truncate existing file
     $self->{fh_pers}->seek(0,0) or die "Can't rewind mail file: $!";
     $self->{fh_pers}->truncate(0) or die "Can't truncate mail file: $!";
   } else {
     do_log(4,"prepare_tempdir: creating file $fname");
-    $self->{fh_pers} = IO::File->new($fname,'+>',0640)
+    my($newfh) = IO::File->new;
+    # The file is not supposed to be there. If it is, this fails instead of
+    # writing over it: it can be what a previous task left behind when it
+    # stumbled on an error and its evidence was kept.
+    $newfh->open($fname, O_CREAT|O_EXCL|O_RDWR, 0640)
       or die "Can't create file $fname: $!";
+    $self->{fh_pers} = $newfh;
     ($self->{file_dev}, $self->{file_ino}) = lstat($fname);
     section_time('create email.txt');
   }
@@ -13964,6 +14164,10 @@ sub ask_daemon_internal {
       $output ne '' or die "Empty result from $socketname\n";
     };
     last  if $@ eq '';
+    if ($@ eq "timed out\n") {  # out of time: no retries, start afresh next time
+      $st_sock{$socketname} = undef; $st_socket_created{$socketname} = 0;
+      die "timed out\n";
+    }
     # error handling (most interesting error codes are EPIPE and ENOTCONN)
     chomp($@); my($err) = "$!"; my($errn) = 0+$!;
     ++$retries <= $max_retries
@@ -14093,56 +14297,98 @@ sub run_av {
     do_log(3,"Using $av_name: (built-in interface)");
     ($scan_status,$output,$virusnames) = &$command(@_);
   } else {
-    my(@args) = split(' ',$args);
-    if (grep { m{^(\{\}/)?\*\z} } @args) {    #  {}/* or *, list each file
+    my(@args_template) = split(' ',$args);
+    my($glob_re) = qr{^(\{\}/)?\*\z};  #  {}/* or *, list each file
+    my($lists_files) = scalar(grep { $_ =~ $glob_re } @args_template);
+    my($k) = 0; my($fnames_last) = $#{$bare_fnames};
+    my($anything_wrong) = 0; my($all_output) = '';
+    $virusnames = [];
+    # Where the arguments list each file, they are handed over in batches
+    # which stay within the size of arguments every system has to accept,
+    # with the scanner run once for each batch. Otherwise it is run once.
+    do {
+      my(@fnames);
+      if ($lists_files) {
+        my($size) = length($command) + 1;
+        for (@args_template)
+          { $size += length($_) + length($tempdir) + 8  if $_ !~ $glob_re }
+        while ($k <= $fnames_last) {
+          my($f) = $bare_fnames->[$k]; my($f_size) = 0;
+          for (@args_template) {
+            if    ($_ eq '{}/*') { $f_size += length("$tempdir/parts/$f")+1 }
+            elsif ($_ eq '*')    { $f_size += length($f)+1 }
+          }
+          # POSIX requires 4 kB as a minimum buffer size for program args;
+          # take as many file names as fit, but at least one
+          last  if @fnames && $size + $f_size > 4000;
+          push(@fnames,$f); $size += $f_size; $k++;
+        }
+      }
       # replace asterisks with bare file names (basenames) if alone or in {}/*
-      local($1);
-      @args = map { !m{^(\{\}/)?\*\z} ? $_
-
-                                  : map {$1.untaint($_)} @$bare_fnames } @args;
-    }
-    for (@args) { s[{}][$tempdir/parts]g }  # replace {} with directory name
-    # NOTE: RAV does not like '</dev/null' in its command!
-    ll(3) && do_log(3, "Using ($av_name): " . join(' ',$command,@args));
-    my($proc_fh,$pid) = run_command(undef, "&1", $command, @args);
-    while( defined($_ = $proc_fh->getline) ) { $output .= $_ }
-    my($err); $proc_fh->close or $err=$!; my($child_stat) = $?;
-    $error_str = exit_status_str($child_stat,$err);
-    my($retval) = WEXITSTATUS($child_stat);
-    local($1); chomp($output); my($output_trimmed) = $output;
-    $output_trimmed =~ s/\r\n/\n/gs;
-    $output_trimmed =~ s/([ \t\n\r])[ \t\n\r]{4,}/$1.../gs;
-    $output_trimmed = "..." . substr($output_trimmed,-800)
-      if length($output_trimmed) > 800;
-    do_log(3, "run_av: $command $error_str, $output_trimmed");
-    # braindead Perl: ""=~/x{0}/ serves as explicit default for an empty regexp
-    if (!WIFEXITED($child_stat)) {
-    } elsif (defined $sts_infected && (
-             ref($sts_infected) eq 'ARRAY'
-                  ? (grep {$_==$retval} @$sts_infected)
-                  : ""=~/x{0}/ && $output=~/$sts_infected/m)) {  # is infected
-      # test for infected first, in case both expressions match
-      $virusnames = [];  # get a list of virus names by parsing output
-      @$virusnames = ref($how_to_get_names) eq 'CODE'
-                          ? &$how_to_get_names($output)
-                          : ""=~/x{0}/ && $output=~/$how_to_get_names/gm;
-      @$virusnames = map { defined $_ ? $_ : () } @$virusnames;
-      $scan_status = 1;  # 'true' indicates virus found
-      do_log(2,"run_av ($av_name): INFECTED: ".join(", ",@$virusnames));
-    } elsif (!defined($sts_clean)) {  # clean, but inconclusive
-      # by convention: undef $sts_clean means result is inconclusive,
-      # file appears clean, but continue scanning with other av scanners,
-      # the current scanner does not want to vouch for it; useful for a
-      # scanner like jpeg checker which tests for one vulnerability only
-      do_log(3,"run_av ($av_name): clean, but inconclusive");
-    } elsif (ref($sts_clean) eq 'ARRAY' ? (grep {$_==$retval} @$sts_clean)
-                          : ""=~/x{0}/ && $output=~/$sts_clean/m) {  # is clean
-      $scan_status = 0;  # 'false' (but defined) indicates no viruses
-      do_log(5,"run_av ($av_name): clean");
-    } else {
-      $error_str = "unexpected $error_str, output=\"$output_trimmed\"";
-    }
-    $output = $output_trimmed  if length($output) > 900;
+      my(@args);
+      for my $arg (@args_template) {
+        local($1);
+        if ($arg =~ $glob_re) {
+          my($prefix) = defined $1 ? $1 : '';
+          push(@args, map { $prefix.untaint($_) } @fnames);
+        } else {
+          push(@args, $arg);
+        }
+      }
+      for (@args) { s[{}][$tempdir/parts]g }  # replace {} with directory name
+      # NOTE: RAV does not like '</dev/null' in its command!
+      ll(3) && do_log(3, "Using ($av_name): " . join(' ',$command,@args));
+      my($proc_fh,$pid) = run_command(undef, "&1", $command, @args);
+      my($t_output) = '';
+      while( defined($_ = $proc_fh->getline) ) { $t_output .= $_ }
+      my($err); $proc_fh->close or $err=$!; my($child_stat) = $?;
+      my($t_error_str) = exit_status_str($child_stat,$err);
+      my($retval) = WEXITSTATUS($child_stat);
+      local($1); chomp($t_output); my($output_trimmed) = $t_output;
+      $output_trimmed =~ s/\r\n/\n/gs;
+      $output_trimmed =~ s/([ \t\n\r])[ \t\n\r]{4,}/$1.../gs;
+      $output_trimmed = "..." . substr($output_trimmed,-800)
+        if length($output_trimmed) > 800;
+      do_log(3, "run_av: $command $t_error_str, $output_trimmed");
+      # braindead Perl: ""=~/x{0}/ serves as explicit default for an empty regexp
+      if (!WIFEXITED($child_stat)) {
+        $error_str = $t_error_str; $anything_wrong = 1;
+      } elsif (defined $sts_infected && (
+               ref($sts_infected) eq 'ARRAY'
+                    ? (grep {$_==$retval} @$sts_infected)
+                    : ""=~/x{0}/ && $t_output=~/$sts_infected/m)) { # is infected
+        # test for infected first, in case both expressions match
+        # get a list of virus names by parsing output
+        my(@t_virusnames) = ref($how_to_get_names) eq 'CODE'
+                            ? &$how_to_get_names($t_output)
+                            : ""=~/x{0}/ && $t_output=~/$how_to_get_names/gm;
+        push(@$virusnames, map { defined $_ ? $_ : () } @t_virusnames);
+        $scan_status = 1;  # 'true' indicates virus found
+        do_log(2,"run_av ($av_name): INFECTED: ".join(", ",@t_virusnames));
+      } elsif (!defined($sts_clean)) {  # clean, but inconclusive
+        # by convention: undef $sts_clean means result is inconclusive,
+        # file appears clean, but continue scanning with other av scanners,
+        # the current scanner does not want to vouch for it; useful for a
+        # scanner like jpeg checker which tests for one vulnerability only
+        do_log(3,"run_av ($av_name): clean, but inconclusive");
+      } elsif (ref($sts_clean) eq 'ARRAY' ? (grep {$_==$retval} @$sts_clean)
+                        : ""=~/x{0}/ && $t_output=~/$sts_clean/m) {  # is clean
+        # 'false' (but defined) indicates no viruses
+        $scan_status = 0  if !defined $scan_status;
+        do_log(5,"run_av ($av_name): clean");
+      } else {
+        $error_str = "unexpected $t_error_str, output=\"$output_trimmed\"";
+        $anything_wrong = 1;
+      }
+      $all_output .= "\n"  if $all_output ne '';
+      $all_output .= length($t_output) > 900 ? $output_trimmed : $t_output;
+    } while ($lists_files && !$anything_wrong && $k <= $fnames_last);
+    # one batch which the scanner could not deal with means the files in it
+    # were not checked: the result is then a failure, unless a virus was
+    # found in an earlier one
+    $scan_status = undef  if $anything_wrong && !$scan_status;
+    $output = length($all_output) > 900 ? "...".substr($all_output,-900)
+                                        : $all_output;
   }
   &$post_code(@_)  if defined $post_code;
   $virusnames = []        if !defined $virusnames;
@@ -14183,6 +14429,7 @@ sub virus_scan($$$) {
       };
       if ($@ ne '') {
         my($err) = $@; chomp($err);
+        die "timed out\n"  if $err eq "timed out";  # out of time, give up
         $err = "$av->[0] av-scanner FAILED: $err";
         do_log(-2,$err); push(@errors,$err);
         $this_status = undef;
@@ -14305,6 +14552,176 @@ use subs @EXPORT_OK;
 
 use vars qw($spamassassin_obj);
 
+# A Bayes database for each Maia account ($sa_per_user_bayes), after
+# amavisd-new's per-recipient SpamAssassin usernames (@sa_username_maps,
+# since 2.7.0): SpamAssassin is told which user it works for before each
+# run, and its SQL Bayes store keeps a database for each user name.
+#   $per_user_bayes    true if in use
+#   $bayes_site_user   user name of the site-wide Bayes database
+#   $sa_loaded_user    user name SpamAssassin was last switched to
+use vars qw($per_user_bayes $bayes_site_user $sa_loaded_user
+            $sa_user_dir $sa_userstate_dir);
+
+# is a Bayes database for each account in use?
+sub per_user_bayes() { $per_user_bayes }
+
+# the Bayes user name of a Maia account
+sub bayes_user_name($) { 'maia-user-' . $_[0] }
+
+# Checks that a Bayes database for each account can be used with this
+# SpamAssassin configuration, and prepares for it. Returns undef if it can,
+# or else the reason why not. Called at startup, before the main fork.
+sub per_user_bayes_setup() {
+  my($conf) = $spamassassin_obj->{conf};
+  return "this version of SpamAssassin cannot change users"
+    if !$spamassassin_obj->can('signal_user_changed');
+  return "Bayes is turned off in SpamAssassin (use_bayes)"
+    if !$conf->{use_bayes};
+  return "the Bayes database is not kept in SQL (bayes_store_module)"
+    if $conf->{bayes_store_module} !~
+         /^Mail::SpamAssassin::BayesStore::(?:SQL|MySQL|PgSQL)\z/;
+  # sender reputation kept in SQL is stored by user name as well, and
+  # would be split up by user unless it has one fixed name of its own
+  for my $t (['use_txrep',            'txrep_factory',            'TxRep'],
+             ['use_auto_welcomelist', 'auto_welcomelist_factory', 'AWL'],
+             ['use_auto_whitelist',   'auto_whitelist_factory',   'AWL']) {
+    my($use,$factory,$name) = @$t;
+    return "sender reputation ($name) is kept in SQL and ".
+           "user_awl_sql_override_username is not set"
+      if $conf->{$use} && $conf->{$factory} =~ /SQL/i &&
+         (!defined $conf->{user_awl_sql_override_username} ||
+          $conf->{user_awl_sql_override_username} eq '');
+  }
+  # the name the site-wide database is stored under now, found the way
+  # SpamAssassin's SQL Bayes store finds it
+  my($site) = $conf->{bayes_sql_override_username};
+  $site = $spamassassin_obj->{username}  if !defined $site || $site eq '';
+  $site = 'GLOBALBAYES'                  if !defined $site || $site eq '';
+  return "the site-wide Bayes user name \"$site\" has the form of an ".
+         "account's name"  if $site =~ /^maia-user-\d+\z/;
+  $bayes_site_user = $site;
+  # bayes_sql_override_username would keep every run on the site-wide
+  # database; from here on the user name is given before each run instead
+  $conf->{bayes_sql_override_username} = '';
+  $sa_user_dir = $spamassassin_obj->{user_dir};
+  $sa_userstate_dir = $spamassassin_obj->{userstate_dir};
+  $sa_loaded_user = undef;
+  undef;
+}
+
+# Tells SpamAssassin which user it works for, unless it is that user
+# already. $sa_loaded_user is left undefined if the change does not
+# complete, so that the next call changes the user again.
+sub set_sa_user($) {
+  my($name) = @_;
+  return  if defined $sa_loaded_user && $sa_loaded_user eq $name;
+  $sa_loaded_user = undef;
+  # close the database of the user so far, which asking bayes_usable
+  # leaves open and SpamAssassin would otherwise drop without closing
+  $spamassassin_obj->{bayes_scanner}->force_close(1)
+    if $spamassassin_obj->{bayes_scanner};
+  $spamassassin_obj->signal_user_changed({
+    username => $name,
+    user_dir => $sa_user_dir, userstate_dir => $sa_userstate_dir });
+  $sa_loaded_user = $name;
+  do_log(5,"spam_scan: SpamAssassin user is now $name");
+}
+
+# Has this user a Bayes database SpamAssassin would use, that is one with
+# at least bayes_min_spam_num spam and bayes_min_ham_num ham learned?
+# Asking does not create a database.
+sub bayes_usable($) {
+  my($name) = @_;
+  set_sa_user($name);
+  my($bayes) = $spamassassin_obj->{bayes_scanner};
+  $bayes && $bayes->is_scan_available ? 1 : 0;
+}
+
+# Teaches the Bayes database of the user SpamAssassin works for now that
+# a message is spam, or ham. SpamAssassin's Bayes plugin is called by
+# itself: learning through Mail::SpamAssassin::learn would also have
+# every other plugin learn the message once more, and sender reputation
+# (TxRep) moves a sender's standing each time it is told to learn.
+# Returns true if the message was learned.
+sub bayes_learn($$) {
+  my($mail_obj,$isspam) = @_;
+  for my $plugin (@{$spamassassin_obj->{plugins}->{plugins}}) {
+    next  if ref($plugin) ne 'Mail::SpamAssassin::Plugin::Bayes';
+    return $plugin->learn_message({ isspam => $isspam ? 1 : 0,
+                                    msg => $mail_obj, id => undef });
+  }
+  undef;
+}
+
+# Decides which recipients are scanned together. $account_ids and $notes
+# are references to lists parallel to per_recip_data: the id of the Maia
+# account a recipient's address belongs to in its own right, if that
+# recipient may be scanned with a database of its own, and otherwise a
+# note saying why not. Returns a list of runs, each a hash:
+#   inds   indices into per_recip_data of the recipients it is for
+#   user   Bayes user name to scan as
+#   own    true if that is an account's own database, false if site-wide
+#   notes  for a site-wide run, why each recipient is in it
+#   also   Bayes user names that learn as well what SpamAssassin learns
+#          by itself in this run (autolearn), so that it reaches both an
+#          account's own database and the site-wide one: the site-wide
+#          name for an account's run; for a site-wide run the accounts
+#          among its recipients, $sa_per_user_bayes_max_runs at most
+# An account's own database is used only if SpamAssassin would use it.
+# If more than $sa_per_user_bayes_max_runs runs would be needed, there is
+# one site-wide run for everyone.
+sub bayes_runs($$$) {
+  my($msginfo,$account_ids,$notes) = @_;
+  local($1);
+  my($last) = $#{$msginfo->per_recip_data};
+  my($max) = $sa_per_user_bayes_max_runs >= 1
+               ? int($sa_per_user_bayes_max_runs) : 1;
+  my(@note) = map { defined $notes && defined $notes->[$_]
+                      ? $notes->[$_] : 'no account of its own' } 0..$last;
+  my(%usable,%own,@order,@site,@account);
+  for my $i (0..$last) {
+    my($id) = defined $account_ids ? $account_ids->[$i] : undef;
+    if (!defined $id || $id !~ /^([1-9][0-9]*)\z/) {
+      push(@site,$i);
+      next;
+    }
+    my($name) = bayes_user_name($1);
+    $account[$i] = $name;
+    if (@order > $max) {  # too many runs already, no need to ask further
+      push(@site,$i);
+      next;
+    }
+    $usable{$name} = bayes_usable($name)  if !exists $usable{$name};
+    if (!$usable{$name}) {
+      $note[$i] = 'not enough learned yet';
+      push(@site,$i);
+    } else {
+      push(@order,$name)  if !$own{$name};
+      push(@{$own{$name}}, $i);
+    }
+  }
+  if (@order + (@site ? 1 : 0) > $max) {
+    for my $name (@order)
+      { $note[$_] = "more than $max runs needed"  for @{$own{$name}} }
+    @order = ();  @site = (0..$last);
+  }
+  # The site-wide run comes first. After an account's run the site-wide
+  # database has learned the message already, and SpamAssassin would then
+  # not learn it by itself in the site-wide run, nor would that run's
+  # accounts learn it.
+  my(@runs);
+  if (@site) {
+    my(%seen);
+    my(@also) = grep { defined $_ && !$seen{$_}++ } @account[@site];
+    $#also = $max-1  if @also > $max;
+    push(@runs, { inds => \@site, user => $bayes_site_user, own => 0,
+                  notes => [@note[@site]], also => \@also });
+  }
+  push(@runs, map { +{ inds => $own{$_}, user => $_, own => 1,
+                       also => [$bayes_site_user] } } @order);
+  @runs;
+}
+
 # called at startup, before the main fork
 sub init() {
   do_log(1, "SpamControl: initializing Mail::SpamAssassin");
@@ -14334,6 +14751,18 @@ sub init() {
   $spamassassin_obj->compile_now;     # ensure all modules etc. are preloaded
   alarm(0);              # seems like SA forgets to clear alarm in some cases
   umask($saved_umask);   # restore our umask, SA clobbered it
+  $per_user_bayes = 0;
+  if ($sa_per_user_bayes) {
+    my($why_not) = per_user_bayes_setup();
+    if (defined $why_not) {
+      do_log(-1, "SpamControl: \$sa_per_user_bayes is set, but a Bayes ".
+                 "database for each account is NOT in use: $why_not");
+    } else {
+      $per_user_bayes = 1;
+      do_log(1, "SpamControl: a Bayes database for each account is in use; ".
+                "the site-wide one is \"$bayes_site_user\"");
+    }
+  }
   do_log(1, "SpamControl: done");
 }
 
@@ -14521,14 +14950,24 @@ sub white_black_list($$$$$$) {
   ($any_w+$any_b, $all);
 }
 
-# - returns true if spam detected,
-# - returns 0 if no spam found,
-# - throws exception (die) in case of errors,
-#   or just returns undef if it did not complete its jobs
+# - returns a reference to a list of results, as amavisd-new does since
+#   2.7.0; each result is a hash: recip_ind_list (comma-separated indices
+#   into per_recip_data of the recipients it applies to), spam_level,
+#   spam_status, spam_report and autolearn_status. The values are undef
+#   if SpamAssassin was not called (a message over sa_mail_body_size_limit)
+#   or timed out.
+#   There is one result, applying to every recipient, unless a Bayes
+#   database for each account is in use ($sa_per_user_bayes). Then
+#   $account_ids and $notes say which recipients may be scanned with a
+#   database of their own (see bayes_runs), SpamAssassin runs once for each
+#   group of recipients that share a database, and there is a result for
+#   each run, which also has bayes_user, the Bayes user name it ran as.
+# - throws exception (die) in case of errors
 #
-sub spam_scan($$$) {
-  my($conn,$msginfo,$av_status) = @_;
+sub spam_scan($$$;$$) {
+  my($conn,$msginfo,$av_status,$account_ids,$notes) = @_;
   my($spam_level, $spam_status, $spam_report, $autolearn_status);
+  my(@results);
   my(@lines);
   my($hdr_edits) = $msginfo->header_edits;
   if (!$hdr_edits) {
@@ -14605,68 +15044,115 @@ sub spam_scan($$$) {
     while (<$fh>) { push(@lines,$_); $body_lines++ }       # body
     section_time('SA msg read');
 
-    my($sa_required, $sa_tests);
-    my($saved_umask) = umask;
-    my($remaining_time) = alarm(0);  # check how much time is left
-    eval {
-      # NOTE ON TIMEOUTS: SpamAssassin may use timer for its own purpose,
-      # disabling it before returning. It seems it only uses timer when
-      # external tests are enabled, so in order for our timeout to be
-      # useful, $sa_local_tests_only needs to be true (e.g. 1).
-      local $SIG{ALRM} = sub {
-        my($s) = Carp::longmess("SA TIMED OUT, backtrace:");
-        # crop at some rather arbitrary limit
-        if (length($s) > 900) { $s = substr($s,0,900-3) . "..." }
-        do_log(-1,$s);
+    # which recipients are scanned together, and with whose Bayes database
+    my($all_inds) = [0 .. $#{$msginfo->per_recip_data}];
+    my(@runs) = !$per_user_bayes ? ({ inds => $all_inds })
+                                 : bayes_runs($msginfo,$account_ids,$notes);
+    for my $run (@runs) {
+      ($spam_level, $spam_status, $spam_report, $autolearn_status) = ();
+      my($sa_required, $sa_tests);
+      my($saved_umask) = umask;
+      my($remaining_time) = alarm(0);  # check how much time is left
+      eval {
+        # NOTE ON TIMEOUTS: SpamAssassin may use timer for its own purpose,
+        # disabling it before returning. It seems it only uses timer when
+        # external tests are enabled, so in order for our timeout to be
+        # useful, $sa_local_tests_only needs to be true (e.g. 1).
+        local $SIG{ALRM} = sub {
+          my($s) = Carp::longmess("SA TIMED OUT, backtrace:");
+          # crop at some rather arbitrary limit
+          if (length($s) > 900) { $s = substr($s,0,900-3) . "..." }
+          do_log(-1,$s);
+        };
+        # prepared to wait no more than n seconds
+        alarm($sa_timeout)  if $sa_timeout > 0;
+        # the user is given before every run, so that a run that did not
+        # complete cannot leave a later one on somebody else's database
+        set_sa_user($run->{user})  if defined $run->{user};
+        my($mail_obj); my($sa_version) = Mail::SpamAssassin::Version();
+        do_log(5,"calling SA parse, SA version $sa_version");
+        # *** note that $sa_version could be 3.0.1, which is not really numeric!
+        if ($sa_version >= 3) {
+          $mail_obj = $spamassassin_obj->parse(\@lines);
+        } else {  # 2.63 or earlier
+          $mail_obj = Mail::SpamAssassin::NoMailAudit->new(data => \@lines,
+                                                           add_From_line => 0);
+        }
+        section_time('SA parse');
+        do_log(4,"CALLING SA check");
+        my($per_msg_status);
+        { local($1,$2,$3,$4,$5,$6);  # avoid Perl 5.8.0 bug, $1 gets tainted
+          $per_msg_status = $spamassassin_obj->check($mail_obj);
+        }
+        my($rem_t) = alarm(0);
+        do_log(4,"RETURNED FROM SA check, time left: $rem_t s");
+
+        { local($1,$2,$3,$4);  # avoid Perl 5.8.0..5.8.3...? taint bug
+          $spam_level  = $per_msg_status->get_hits;
+          $sa_required = $per_msg_status->get_required_hits; # not used
+          $sa_tests    = $per_msg_status->get_tag('TESTSSCORES',',');
+          $spam_report = $per_msg_status->get_report;  # taints $1 and $2 !
+
+          # 'ham', 'spam', 'no', 'disabled', 'failed', 'unavailable'
+          $autolearn_status = $per_msg_status->get_autolearn_status;
+
+        # example of how to gather aditional information from SA:
+        # my($trusted) = $per_msg_status->_get_tag('RELAYSTRUSTED');
+        # $hdr_edits->append_header('X-TESTING',$trusted);
+
+        #Experimental, unfinished:
+        # $per_msg_status->rewrite_mail;
+        # my($entity) = nomailaudit_to_mime_entity($mail_obj);
+
+          $per_msg_status->finish();
+        }
+        # With a Bayes database for each account, what SpamAssassin has
+        # just learned by itself goes into the other database(s) too
+        # (the status is 'spam' or 'ham', which newer versions of
+        # SpamAssassin follow with ' autolearn_force=...')
+        if ($per_user_bayes && $run->{also} && @{$run->{also}} &&
+            $autolearn_status =~ /^(spam|ham)\b/) {
+          my($learned_as) = $1;
+          alarm($sa_timeout)  if $sa_timeout > 0;
+          my(@learned);
+          for my $name (@{$run->{also}}) {
+            set_sa_user($name);
+            push(@learned,$name)
+              if bayes_learn($mail_obj, $learned_as eq 'spam');
+          }
+          alarm(0);
+          do_log(2, sprintf("spam_scan: autolearn=%s by %s, also learned by %s",
+                            $learned_as, $run->{user},
+                            !@learned ? 'nobody' : join(', ',@learned)));
+          section_time('SA learn');
+        }
       };
-      # prepared to wait no more than n seconds
-      alarm($sa_timeout)  if $sa_timeout > 0;
-      my($mail_obj); my($sa_version) = Mail::SpamAssassin::Version();
-      do_log(5,"calling SA parse, SA version $sa_version");
-      # *** note that $sa_version could be 3.0.1, which is not really numeric!
-      if ($sa_version >= 3) {
-        $mail_obj = $spamassassin_obj->parse(\@lines);
-      } else {  # 2.63 or earlier
-        $mail_obj = Mail::SpamAssassin::NoMailAudit->new(data => \@lines,
-                                                         add_From_line => 0);
+      section_time('SA check');
+      umask($saved_umask);  # SA changes umask to 0077
+      prolong_timer('spam_scan_SA', $remaining_time); # restart the timer
+      if ($@ ne '') {  # SA timed out?
+        chomp($@);
+        die "$@\n"  if $@ ne "timed out";
       }
-      section_time('SA parse');
-      do_log(4,"CALLING SA check");
-      my($per_msg_status);
-      { local($1,$2,$3,$4,$5,$6);  # avoid Perl 5.8.0 bug, $1 gets tainted
-        $per_msg_status = $spamassassin_obj->check($mail_obj);
+      $sa_tests =~ s/,\s*/,/g;  $spam_status = "tests=".$sa_tests;
+      push(@results, {
+        recip_ind_list => join(',', @{$run->{inds}}),
+        bayes_user => $run->{user},
+        spam_level => $spam_level, spam_status => $spam_status,
+        spam_report => $spam_report, autolearn_status => $autolearn_status });
+      if ($per_user_bayes) {
+        my(@addr) = map { qquote_rfc2821_local($_->recip_addr) }
+                        @{$msginfo->per_recip_data}[@{$run->{inds}}];
+        do_log(1, sprintf("spam_scan: %s for %s, hits=%s",
+          $run->{own} ? "Bayes of $run->{user}" : "site-wide Bayes",
+          join(', ', $run->{own} ? @addr
+                       : map { "$addr[$_] ($run->{notes}[$_])" } 0..$#addr),
+          defined $spam_level ? $spam_level : 'x'));
       }
-      my($rem_t) = alarm(0);
-      do_log(4,"RETURNED FROM SA check, time left: $rem_t s");
-
-      { local($1,$2,$3,$4);  # avoid Perl 5.8.0..5.8.3...? taint bug
-        $spam_level  = $per_msg_status->get_hits;
-        $sa_required = $per_msg_status->get_required_hits; # not used
-        $sa_tests    = $per_msg_status->get_tag('TESTSSCORES',',');
-        $spam_report = $per_msg_status->get_report;  # taints $1 and $2 !
-
-        # 'ham', 'spam', 'no', 'disabled', 'failed', 'unavailable'
-        $autolearn_status = $per_msg_status->get_autolearn_status;
-
-      # example of how to gather aditional information from SA:
-      # my($trusted) = $per_msg_status->_get_tag('RELAYSTRUSTED');
-      # $hdr_edits->append_header('X-TESTING',$trusted);
-
-      #Experimental, unfinished:
-      # $per_msg_status->rewrite_mail;
-      # my($entity) = nomailaudit_to_mime_entity($mail_obj);
-
-        $per_msg_status->finish();
-      }
-    };
-    section_time('SA check');
-    umask($saved_umask);  # SA changes umask to 0077
-    prolong_timer('spam_scan_SA', $remaining_time); # restart the timer
-    if ($@ ne '') {  # SA timed out?
-      chomp($@);
-      die "$@\n"  if $@ ne "timed out";
     }
-    $sa_tests =~ s/,\s*/,/g;  $spam_status = "tests=".$sa_tests;
+    # DSPAM below goes by the first run
+    ($spam_level, $spam_status, $spam_report, $autolearn_status) =
+      @{$results[0]}{qw(spam_level spam_status spam_report autolearn_status)};
 
     if ($dspam ne '' && defined $spam_level) {  # DSPAM auto-learn
       my($eat,@options);
@@ -14696,8 +15182,14 @@ sub spam_scan($$$) {
       { do_log(2,"DSPAM: different opinions: $dspam_result, $spam_level") }
     unlink($dspam_fname) or die "Can't delete file $dspam_fname: $!";
   }
-  do_log(3,"spam_scan: hits=$spam_level $spam_status autolearn=$autolearn_status");
-  ($spam_level, $spam_status, $spam_report, $autolearn_status);
+  # SpamAssassin was not called: one result without values, for everyone
+  push(@results, {
+    recip_ind_list => join(',', 0 .. $#{$msginfo->per_recip_data}),
+    spam_level => undef, spam_status => $spam_status, spam_report => undef,
+    autolearn_status => undef })  if !@results;
+  do_log(3,"spam_scan: hits=$_->{spam_level} $_->{spam_status} ".
+           "autolearn=$_->{autolearn_status}")  for @results;
+  \@results;
 }
 
 #sub nomailaudit_to_mime_entity($) {
@@ -14735,6 +15227,7 @@ BEGIN {
   @EXPORT = ();
   @EXPORT_OK = qw(&init &decompose_part &determine_file_types);
 }
+use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
 use Errno qw(ENOENT EACCES);
 use File::Basename qw(basename);
 use Convert::TNEF;
@@ -14982,18 +15475,31 @@ sub decompose_part($$) {
     grep(/^gz\z/,@ts)   && return do_gunzip($part,$tempdir);  # fallback
     grep(/^lzo\z/,@ts)  && defined $lzop
               && return do_uncompress($part,$tempdir,"$lzop -d");
-    grep(/^rpm\z/,@ts)  && defined $rpm2cpio && (defined $pax || defined $cpio)
+    # Mail is never unpacked with cpio: its --no-absolute-filenames option
+    # can not be relied upon to keep the extracted files inside the target
+    # directory (CVE-2015-1197). With pax(1) at hand, tar, cpio and rpm
+    # archives are unpacked with it. Without it tar archives are read with
+    # Archive::Tar, and cpio and rpm archives are left to 7-Zip further down;
+    # with no 7-Zip either they stay packed, as they are handed to the virus
+    # scanner anyway.
+    grep(/^rpm\z/,@ts)  && defined $rpm2cpio && defined $pax
               && return do_uncompress($part,$tempdir,$rpm2cpio);
-    grep(/^(cpio|tar)\z/,@ts) && (defined $pax || defined $cpio)
-              && return do_pax_cpio($part,$tempdir, $pax || $cpio);
+    grep(/^(cpio|tar)\z/,@ts) && defined $pax
+              && return do_pax_cpio($part,$tempdir,$pax);
     grep(/^tar\z/,@ts)  && return do_tar($part,$tempdir);  # fallback
     grep(/^deb\z/,@ts)  && defined $ar
               && return do_ar($part,$tempdir);
 #   grep(/^a\z/,@ts)    && defined $ar   # unpacking .a seems like overkill
 #             && return do_ar($part,$tempdir);
+    grep(/^zip\z/,@ts)  && sevenzip_reads('zip')
+              && return do_7zip_or_unzip($part,$tempdir);
     grep(/^zip\z/,@ts)  && return do_unzip($part,$tempdir);
     grep(/^rar\z/,@ts)  && defined $unrar
               && return do_unrar($part,$tempdir);
+    # 7-Zip is preferred for LHA archives: amavis no longer uses the lha
+    # program for them, considering it unsafe
+    grep(/^(lha|lzh)\z/,@ts) && sevenzip_reads('lha')
+              && return do_7zip($part,$tempdir,$sevenzip);
     grep(/^(lha|lzh)\z/,@ts) && defined $lha
               && return do_lha($part,$tempdir);
     grep(/^arc\z/,@ts)  && defined $arc
@@ -15007,6 +15513,9 @@ sub decompose_part($$) {
     grep(/^doc\z/,@ts)  && defined $ripole
               && return do_ole($part,$tempdir);
     grep(/^tnef\z/,@ts) && return do_tnef($part,$tempdir);
+    # 7-Zip: the only decoder for 7z, xz, lzma, zst and iso; for other
+    # types it steps in when the program meant for them is not installed
+    sevenzip_reads(@ts) && return do_7zip($part,$tempdir,$sevenzip);
     grep(/^exe\z/,@ts)  && return do_executable($part,$tempdir);
 
     # Falling through (e.g. HTML) - no match, consider atomic
@@ -15017,7 +15526,10 @@ sub decompose_part($$) {
     chomp($@);
     if ($@ =~ /^Exceeded storage quota/ ||
         $@ =~ /^Maximum number of files.*exceeded/) { $hold = $@ }
-    else {
+    elsif ($@ eq "timed out") {  # out of time, give up on the message
+      chdir($TEMPBASE);          # just in case
+      die "timed out\n";
+    } else {
       do_log(-1,sprintf("Decoding of %s (%s) failed, leaving it unpacked: %s",
                         $part->base_name, $part->type_long, $@));
     }
@@ -15199,7 +15711,8 @@ sub do_unzip($$) {
                                    $part->base_name, $err_nm[$sts], $sts);
       my($newpart) = $newpart_obj->full_name;
       my($outpart) = IO::File->new;
-      $outpart->open($newpart,'>') or die "Can't create file $newpart: $!";
+      $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
+        or die "Can't create file $newpart: $!";
       binmode($outpart) or die "Can't set file $newpart to binmode: $!";
       my($size) = 0;
       while ($sts == AZ_OK) {
@@ -15302,7 +15815,8 @@ sub do_gunzip($$) {
   $newpart_obj->mime_placement($part->mime_placement."/1");
   my($newpart) = $newpart_obj->full_name;
   my($outpart) = IO::File->new;
-  $outpart->open($newpart,'>') or die "Can't create file $newpart: $!";
+  $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
+    or die "Can't create file $newpart: $!";
   binmode($outpart) or die "Can't set file $newpart to binmode: $!";
   my($buffer); my($size) = 0;
   while ($gz->gzread($buffer) > 0) {
@@ -15336,6 +15850,15 @@ sub do_gunzip($$) {
 # untar any tar archives with Archive-Tar, extract each file individually
 sub do_tar($$) {
   my($part, $tempdir) = @_;
+  # Archive::Tar keeps the whole archive in memory. Leave big archives
+  # packed instead; the virus scanner gets the archive itself in any case.
+  my($max_size) = 32*1024*1024;
+  my($size) = -s $part->full_name;
+  if (defined $size && $size > $max_size) {
+    do_log(1, sprintf("do_tar: %s is too big to be read in memory ".
+                      "(%d bytes), leaving it packed", $part->base_name, $size));
+    return 0;
+  }
   snmp_count('OpsDecByArTar');
   # Work around bug in Archive-Tar
   my $tar = eval { Archive::Tar->new($part->full_name) };
@@ -15356,7 +15879,8 @@ sub do_tar($$) {
     $item_num++; $newpart_obj->mime_placement("$parent_placement/$item_num");
     my($newpart) = $newpart_obj->full_name;
     my($outpart) = IO::File->new;
-    $outpart->open($newpart,'>') or die "Can't create file $newpart: $!";
+    $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
+      or die "Can't create file $newpart: $!";
     binmode($outpart) or die "Can't set file $newpart to binmode: $!";
     $outpart->print($data) or die "Can't write to $newpart: $!";
     $newpart_obj->size(length($data));
@@ -15367,138 +15891,279 @@ sub do_tar($$) {
 }
 
 # use external program to expand RAR archives
-sub do_unrar($$) {
-  my($part, $tempdir) = @_;
-  ll(4) && do_log(4, "Attempting to expand RAR archive " . $part->base_name);
+#
+# The archive is listed first, with 'unrar v'. Three listing formats are
+# understood: that of unrar 5 and later, that of older unrar versions, and
+# that of unrar-free. Members are then stored one by one from the output of
+# 'unrar p', so that nothing is written to disk under a name chosen by the
+# archive. unrar-free can not be used that way, and extracts to a directory
+# which is then tidied up.
+#
+# The archive is only replaced by its members (return value 1) when every
+# member which was listed has been stored in full. In all other cases it is
+# kept along with whatever was extracted (return value 2), so that a virus
+# scanner still gets to see it: no members could be listed, a member is
+# encrypted, has a name which can not be passed to unrar, or came out
+# shorter or longer than listed.
+#
+sub do_unrar_members($$$) {
+  my($part, $tempdir, $fn) = @_;
+  ll(4) && do_log(4, "Expanding RAR archive " . $part->base_name);
   my($decompressor_name) = basename((split(' ',$unrar))[0]);
   snmp_count("OpsDecBy\u${decompressor_name}Attempt");
-  my(@common_rar_switches) = qw(-c- -p- -av- -idp);
-  my($err, $retval, $rv1);
-  local($1,$2);
   # unrar exit codes: SUCCESS=0, WARNING=1, FATAL_ERROR=2, CRC_ERROR=3,
   #   LOCK_ERROR=4, WRITE_ERROR=5, OPEN_ERROR=6, USER_ERROR=7, MEMORY_ERROR=8,
-  #   CREATE_ERROR=9, USER_BREAK=255
-  # Check whether we can really unrar it
-  $rv1 =
-    system($unrar, 't', '-inul', @common_rar_switches, '--', $part->full_name);
-  $err = $!; $retval = retcode($rv1);
-  if ($retval == 7) {  # USER_ERROR
-    do_log(-1,"do_unrar: $unrar does not recognize all switches, "
-              . "it is probably too old. Retrying without '-av- -idp'. "
-              . "Upgrade: http://www.rarlab.com/");
-    @common_rar_switches = qw(-c- -p-);  # retry without new switches
-    $rv1 = system($unrar, 't', '-inul', @common_rar_switches, '--',
-                  $part->full_name);
-    $err = $!; $retval = retcode($rv1);
-  }
-  if (!grep { $_ == $retval } (0,1,3)) {
-    # not one of: SUCCESS, WARNING, CRC_ERROR
-    # NOTE: password protected files in the archive cause CRC_ERROR
-    do_log(4,sprintf("unrar 't' %s, command: %s",
-                     exit_status_str($rv1,$err), $unrar));
-    return 0;
-  }
+  #   CREATE_ERROR=9, NO_FILES_ERROR=10, BAD_PASSWORD=11, USER_BREAK=255
+  my($maxfiles) = $Amavis::Conf::MAXFILES;
+  my($parent_placement) = $part->mime_placement;
+  my($item_num) = 0;
+  my(@common_rar_switches) = qw(-c- -p- -idcdp);
 
-  # We have to jump hoops because there is no simple way to
-  # just list all the files
-  ll(4) && do_log(4, "Expanding RAR archive " . $part->base_name);
+  my($format);          # 5: unrar 5 or later, 4: older unrar, 'free': unrar-free
+  my(@list);            # members to extract: [name, size]
+  my($bytes, $encryptedcount, $encryptedmeta, $unparsed);
+  my($last_line, $retval, $err);
 
-  my(@list); my($hypcount) = 0; my($encryptedcount) = 0;
-  my($lcnt) = 0; my($member_name); my($bytes) = 0; my($last_line);
-  my($item_num) = 0; my($parent_placement) = $part->mime_placement;
-  my($proc_fh,$pid) =
-    run_command(undef, "&1", $unrar, 'v', @common_rar_switches, '--',
-                $part->full_name);
-  while (defined($_ = $proc_fh->getline)) {
-    $last_line = $_  if !/^\s*$/;  # keep last nonempty line
-    chomp;
-    if (/^unexpected end of archive/) {
-      last;
-    } elsif (/^------/) {
-      $hypcount++;
-      last  if $hypcount >= 2;
-    } elsif ($hypcount < 1 && /^Encrypted file:/) {
-      do_log(4,"do_unrar: ".$_);
-      $part->attributes_add('U','C');
-    } elsif ($hypcount == 1) {
-      $lcnt++;
-      if ($lcnt % 2 == 0) {  # information line (every other line)
-        if (!/^\s+(\d+)\s+(\d+)\s+(\d+%|-->|<--)/) {
-          do_log(-1,"do_unrar: can't parse info line for \"$member_name\" $_");
-        } elsif (defined $member_name) {
-          do_log(5,"do_unrar: member: \"$member_name\", size: $1");
-          if ($1 > 0) { $bytes += $1; push(@list, $member_name) }
+  # a part which carries a name and attributes only, for a member which
+  # can not be extracted
+  my($phantom_part) = sub {
+    my($name, @attr) = @_;
+    my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
+    $item_num++;
+    $newpart_obj->mime_placement("$parent_placement/$item_num");
+    $newpart_obj->name_declared($name);
+    $newpart_obj->attributes_add(@attr);
+  };
+
+  for my $attempt (1,2) {
+    $format = 5; @list = (); $last_line = undef;
+    $bytes = 0; $encryptedcount = 0; $encryptedmeta = 0; $unparsed = 0;
+    my($hypcount, $lcnt, $entries_cnt) = (0,0,0); my($member_name);
+    my($proc_fh,$pid) =
+      run_command(undef, "&1", $unrar, 'v', @common_rar_switches, '--', $fn);
+    my($ln);
+    while (defined($ln = $proc_fh->getline)) {
+      $last_line = $ln  if $ln !~ /^\s*$/;  # keep last nonempty line
+      chomp($ln);
+      local($1,$2,$3,$4,$5,$6);
+      if ($ln =~ /^unexpected end of archive/) {
+        last;
+      } elsif ($ln =~ /^------/) {
+        $hypcount++;
+        last  if $hypcount >= 2;
+      } elsif ($hypcount < 1) {  # the lines before the list of members
+        if ($ln =~ /^Details: RAR [45], (?:SFX, )?encrypted headers/) {
+          do_log(4,"do_unrar: ".$ln);
+          $encryptedmeta = 1;
+        } elsif ($ln =~ /^Encrypted file:/) {
+          do_log(4,"do_unrar: ".$ln);
+          $part->attributes_add('U','C');
+        } elsif ($ln =~ /^\s+Size\s+Packed\s+Ratio\s+Date\s+Time\s+Attr\s+CRC/) {
+          $format = 4;
+        } elsif ($ln =~ /^\s+Size\s+Date\s+Time\s+Attr\s*$/) {
+          $format = 'free';
         }
-        $member_name = undef;
-      } elsif (/^(.)(.*)\z/s) {
-        $member_name = $2; # all but the first character (space or an asterisk)
-        if ($1 eq '*') {   # member is encrypted
-          $encryptedcount++; $item_num++;
-          # make a phantom entry - carrying only name and attributes
-          my($newpart_obj)=Amavis::Unpackers::Part->new("$tempdir/parts",$part);
-          $newpart_obj->mime_placement("$parent_placement/$item_num");
-          $newpart_obj->name_declared($member_name);
-          $newpart_obj->attributes_add('U','C');
-          $member_name = undef;  # makes no sense extracting encrypted files
+      } elsif ($format eq '5') {  # one line for each member
+        if ($ln !~ /^ ([* ]) \s* (\S+) \s+ (\d+) \s+ (\d+) \s+
+                    ( \d+ % | --> | <-- | <-> ) \s+ \S+ \s+ \S+ \s+ (.*)/xs) {
+          do_log(-1,"do_unrar: can't parse info line: $ln");
+          $unparsed++;
+        } else {
+          my($enc,$attr,$size,$rest) = ($1,$2,$3,$6);
+          $maxfiles && ++$entries_cnt > $maxfiles
+            and die "Maximum number of files ($maxfiles) exceeded";
+          if ($attr =~ /^d/ || $attr =~ /^[.A-Z]*D[.A-Z]*\z/) {
+            # a directory
+          } elsif ($attr =~ /^l/) {
+            # a symbolic link has no contents of its own
+          } elsif ($rest !~ /^\S+\s+(.+)\z/s) {  # checksum, then the name
+            do_log(-1,"do_unrar: can't parse info line: $ln");
+            $unparsed++;
+          } elsif ($enc eq '*') {  # member is encrypted
+            $encryptedcount++;
+            &$phantom_part($1, 'U','C');
+          } else {
+            do_log(5,"do_unrar: member: \"$1\", size: $size");
+            if ($size > 0) { $bytes += $size; push(@list, [$1,$size]) }
+          }
+        }
+      } else {  # older unrar and unrar-free: a name line, then an info line
+        $lcnt++;
+        if ($lcnt % 2 == 0) {  # information line (every other line)
+          my($size,$attr);
+          if ($format eq 'free'
+              ? $ln =~ /^\s+(\d+)\s+\S+\s+\S+\s+(\S+)\s*\z/s
+              : $ln =~ /^\s+(\d+)\s+\d+\s+(?:\d+%|-->|<--|<->)
+                         \s+\S+\s+\S+\s+(\S+)/xs) {
+            ($size,$attr) = ($1,$2);
+          }
+          if (!defined $size) {
+            do_log(-1,"do_unrar: can't parse info line for " .
+                      "\"$member_name\": $ln");
+            $unparsed++;
+          } elsif (defined $member_name) {
+            $maxfiles && ++$entries_cnt > $maxfiles
+              and die "Maximum number of files ($maxfiles) exceeded";
+            do_log(5,"do_unrar: member: \"$member_name\", size: $size");
+            if ($attr =~ /^[dl]/ || $attr =~ /^[.A-Z]*D[.A-Z]*\z/) {
+              # a directory or a symbolic link
+            } elsif ($size > 0) {
+              $bytes += $size; push(@list, [$member_name,$size]);
+            }
+          }
+          $member_name = undef;
+        } elsif ($ln =~ /^(.)(.*)\z/s) {
+          $member_name = $2;  # all but the first character (space or '*')
+          if ($1 eq '*') {    # member is encrypted
+            $encryptedcount++;
+            &$phantom_part($member_name, 'U','C');
+            $member_name = undef;  # makes no sense extracting encrypted files
+          }
         }
       }
     }
+    # consume all remaining output to avoid broken pipe
+    do {
+      if (defined $ln) {
+        $last_line = $ln  if $ln !~ /^\s*$/;
+        $encryptedmeta = 1  if $ln =~ /\bEncryption is not supported\b/;
+      }
+    } while (defined($ln = $proc_fh->getline));
+    $err = undef; $proc_fh->close or $err = $!; $retval = retcode($?);
+    last  if $retval != 7 || $attempt > 1;
+    # USER_ERROR: a switch is not known to this program
+    do_log(-1,"do_unrar: $unrar does not recognize all switches, it is ".
+              "probably too old. Retrying without '-idcdp'. ".
+              "Upgrade: http://www.rarlab.com/");
+    @common_rar_switches = qw(-c- -p-);
   }
-  # consume all remaining output to avoid broken pipe
-  while (defined($_ = $proc_fh->getline)) { $last_line = $_  if !/^\s*$/ }
-  $err = undef; $proc_fh->close or $err = $!; $retval = retcode($?);
-  if ($retval == 3) {  # CRC_ERROR
+  local($1,$2);
+  $last_line = ''  if !defined $last_line;
+  if ($encryptedmeta || $retval == 11) {
+    # nothing can be learned about its members
+    do_log(1, sprintf("do_unrar: %s, the list of members is encrypted, ".
+                      "archive retained", $part->base_name));
+    $part->attributes_add('U','C');
+    return 2;
+  } elsif ($retval == 3) {  # CRC_ERROR
     do_log(4,"do_unrar: CRC_ERROR - undecipherable");
     $part->attributes_add('U');
-  }
-  my($fn) = $part->full_name;
-  if (!$bytes && $retval==0 && $last_line =~ /^\Q$fn\E is not RAR archive$/) {
-    do_log(4,"do_unrar: ".$last_line);
-    return 0;
-  } elsif ($last_line !~ /^\s*(\d+)\s+(\d+)/s) {
-    do_log(4,"do_unrar: unable to obtain orig total size: $last_line");
-  } else {
-    do_log(4,"do_unrar: summary size: $2, sum of sizes: $bytes")
-      if abs($bytes - $2) > 100;
-    $bytes = $2  if $2 > $bytes;
-  }
-  consumed_bytes($bytes, 'do_unrar-pre', 1);  # pre-check on estimated size
-  snmp_count("OpsDecBy\u${decompressor_name}");
-  if ($retval==0) {}  # SUCCESS
-  elsif ($retval==1 && @list && $bytes > 0) {}  # WARNING, probably still ok
-  else {              # WARNING and suspicious, or really bad
+  } elsif ($retval == 0) {  # SUCCESS
+  } elsif ($retval == 1 && @list && $bytes > 0) {  # WARNING, probably still ok
+  } else {                  # WARNING and suspicious, or really bad
     die ("unrar: can't get a list of archive members: " .
          exit_status_str($?,$err) ."; ".$last_line);
   }
-  if (!@list) {
-    do_log(4,"do_unrar: no archive members, or not an archive at all");
-#***return 0  if $exec;
+  if (!@list && !$encryptedcount && !$unparsed &&
+      $last_line =~ /^\Q$fn\E is not RAR archive$/) {
+    do_log(4,"do_unrar: ".$last_line);
+    return 0;
+  }
+  # the summary line: unpacked size is the first number with unrar 5 and
+  # later, and follows the number of files with the other two
+  if ($last_line !~ /^\s*(\d+)\s+(\d+)/s) {
+    do_log(4,"do_unrar: unable to obtain orig total size: $last_line");
   } else {
-  # my $rv = store_mgr($tempdir, $part, \@list, $unrar,
-  #                    qw(p -inul -kb), @common_rar_switches, '--',
-  #                    $part->full_name);
+    my($total) = $format eq '5' ? $1 : $2;
+    do_log(4,"do_unrar: summary size: $total, sum of sizes: $bytes")
+      if abs($bytes - $total) > 100;
+    $bytes = $total  if $total > $bytes;
+  }
+  consumed_bytes($bytes, 'do_unrar-pre', 1);  # pre-check on estimated size
+  snmp_count("OpsDecBy\u${decompressor_name}");
+
+  my($incomplete) = 0;  # members which are not there in full
+  if (!@list) {
+    do_log(4,"do_unrar: no archive members could be listed");
+  } elsif ($format eq 'free') {
+    # unrar-free has no reliable way of writing a member to its output
+    my($listed_bytes) = 0;  $listed_bytes += $_->[1]  for @list;
+    mkdir("$tempdir/parts/rar", 0750)
+      or die "Can't mkdir $tempdir/parts/rar: $!";
     my($proc_fh,$pid) =
-      run_command(undef, "&1", $unrar, qw(x -inul -ver -o- -kb),
-                  @common_rar_switches, '--',
-                  $part->full_name, "$tempdir/parts/rar/");
-    my($output) = ''; while (defined($_ = $proc_fh->getline)) { $output .= $_ }
-    my($err); $proc_fh->close or $err = $!; my($retval) = retcode($?);
-    if (!grep { $_ == $retval } (0,1,3)) {  # not one of: SUCCESS, WARNING, CRC
-      do_log(-1, 'unrar '.exit_status_str($?,$err));
+      run_command(undef, "&1", $unrar, qw(x -inul -o-), @common_rar_switches,
+                  '--', $fn, "$tempdir/parts/rar/");
+    while (defined($_ = $proc_fh->getline)) {}
+    my($err1); $proc_fh->close or $err1 = $!;
+    if (!grep { $_ == retcode($?) } (0,1,3)) {
+      do_log(-1, 'unrar '.exit_status_str($?,$err1));
     }
+    my($extracted_bytes) = 0;
     my($errn) = lstat("$tempdir/parts/rar") ? 0 : 0+$!;
     if ($errn != ENOENT) {
-      my($b) = flatten_and_tidy_dir("$tempdir/parts/rar","$tempdir/parts",$part);
-      consumed_bytes($b, 'do_unrar');
+      ($extracted_bytes) =
+        flatten_and_tidy_dir("$tempdir/parts/rar","$tempdir/parts",$part);
+      consumed_bytes($extracted_bytes, 'do_unrar');
+    }
+    if ($extracted_bytes != $listed_bytes) {
+      do_log(1, "do_unrar: $extracted_bytes bytes extracted, ".
+                "$listed_bytes bytes listed");
+      $incomplete++;
+    }
+  } else {
+    for my $member (@list) {
+      my($name,$size) = @$member;
+      if ($name =~ /^\@/) {
+        # unrar would take it for the name of a file holding a list of names
+        do_log(1, "do_unrar: not extracting a member with an unsafe name: ".
+                  "\"$name\"");
+        &$phantom_part($name, 'U');
+        $incomplete++;
+        next;
+      }
+      my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
+      $item_num++;
+      $newpart_obj->mime_placement("$parent_placement/$item_num");
+      $newpart_obj->name_declared($name);  # store tainted name
+      my($newpart) = $newpart_obj->full_name;
+      do_log(5,"do_unrar: extracting \"$name\" to file $newpart");
+      my($proc_fh,$pid) =
+        run_command(undef, undef, $unrar, 'p', '-inul', @common_rar_switches,
+                    '--', $fn, untaint($name));
+      my($rv,$rerr) = run_command_copy($newpart,$proc_fh);
+      my($stored) = 0 + (-s $newpart);
+      $newpart_obj->size($stored);
+      if (retcode($rv) != 0 || $stored != $size) {
+        do_log(1, sprintf("do_unrar: member \"%s\": %d of %d bytes, %s",
+                          $name, $stored, $size, exit_status_str($rv,$rerr)));
+        $newpart_obj->attributes_add('U');
+        $incomplete++;
+      }
     }
   }
-  if ($encryptedcount) {
+  if (!@list || $incomplete || $encryptedcount || $unparsed) {
     do_log(1, sprintf(
-      "do_unrar: %s, %d members are encrypted, %s extracted, archive retained",
-      $part->base_name, $encryptedcount, !@list ? 'none' : 0+@list ));
+      "do_unrar: %s, not every member could be extracted (%d listed, ".
+      "%d not there in full, %d encrypted, %d lines of the listing not ".
+      "understood), archive retained",
+      $part->base_name, scalar(@list), $incomplete, $encryptedcount,
+      $unparsed));
     return 2;
   }
   1;
+}
+
+# The programs are not given the archive under the name it has among the
+# other parts of the message (p001, p002, ...): unrar-free 0.3 takes files
+# with such names in one directory for the volumes of one archive, and then
+# fails to read any of them. They get a hard link to it instead, by itself in
+# a directory of its own.
+#
+sub do_unrar($$) {
+  my($part, $tempdir) = @_;
+  my($srcdir) = "$tempdir/parts/rar-src";  my($fn) = "$srcdir/archive.rar";
+  mkdir($srcdir, 0750) or die "Can't mkdir $srcdir: $!";
+  my($sts) = eval {
+    link($part->full_name, $fn)
+      or die sprintf("Can't link %s to %s: %s", $part->full_name, $fn, $!);
+    do_unrar_members($part, $tempdir, $fn);
+  };
+  my($eval_stat) = $@;
+  my($errn) = lstat($fn) ? 0 : 0+$!;
+  $errn == ENOENT or unlink($fn) or die "Can't remove $fn: $!";
+  rmdir($srcdir) or die "Can't remove directory $srcdir: $!";
+  die $eval_stat  if $eval_stat ne '';
+  $sts;
 }
 
 # use external program to expand LHA archives
@@ -15689,15 +16354,18 @@ sub do_tnef($$) {
   }
   my($item_num) = 0; my($parent_placement) = $part->mime_placement;
   for my $a ($tnef->message, $tnef->attachments) {
-    if (my $dh = $a->datahandle) {
+   # data may be carried in either of these two attributes, unpack both
+   for my $attr_name (qw(AttachData Attachment)) {
+    if (my $dh = $a->datahandle($attr_name)) {
       my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
       $item_num++; $newpart_obj->mime_placement("$parent_placement/$item_num");
       $newpart_obj->name_declared([$a->name, $a->longname]);
-      $newpart_obj->size($a->size);
-      consumed_bytes($a->size, 'do_tnef');
+      $newpart_obj->size($a->size($attr_name));
+      consumed_bytes($a->size($attr_name), 'do_tnef');
       my($newpart) = $newpart_obj->full_name;
       my($outpart) = IO::File->new;
-      $outpart->open($newpart,'>') or die "Can't create file $newpart: $!";
+      $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
+        or die "Can't create file $newpart: $!";
       binmode($outpart) or die "Can't set file $newpart to binmode: $!";
       if (defined(my $file = $dh->path)) {
         copy($file, $outpart);
@@ -15708,6 +16376,7 @@ sub do_tnef($$) {
       }
       $outpart->close or die "Can't close $newpart: $!";
     }
+   }
   }
   $tnef->purge;
   chdir($TEMPBASE) or die "Can't chdir to $TEMPBASE: $!";
@@ -15725,9 +16394,12 @@ sub do_pax_cpio($$$) {
   ll(4) && do_log(4,sprintf("Expanding archive %s, using %s",
                             $part->base_name, $archiver_name));
   my($is_pax) = $archiver_name =~ /^cpio/i ? 0 : 1;
-  do_log(-1,"WARN: Using $archiver_name instead of pax can be a security ".
-            "risk; please add:  \$pax='pax';  to maiad.conf and check that ".
-            "the pax(1) utility is available on the system!")  if !$is_pax;
+  if (!$is_pax) {  # e.g. $pax set to a cpio program in maiad.conf
+    do_log(-1,"WARN: not unpacking with $archiver_name, it is a security ".
+              "risk; please make the pax(1) utility available and set:  ".
+              "\$pax='pax';  in maiad.conf");
+    return 0;
+  }
   my(@cmdargs) = $is_pax ? qw(-v) : qw(-i -t -v);
   my($proc_fh,$pid) = run_command($part->full_name, undef, $archiver,@cmdargs);
   my($bytes) = 0; local($1,$2,$3);
@@ -15861,6 +16533,247 @@ sub do_cabextract($$) {
   1;
 }
 
+# 7-Zip comes as several programs which differ in the archive types they
+# read: 7zr reads 7z, xz and lzma only, 7za adds the common types, and the
+# full programs 7zz and 7z read the rest. The types follow @decoders of
+# amavis 2.15.0. Returns true if the program found at startup reads any of
+# the given (short) file types.
+#
+sub sevenzip_reads(@) {
+  my(@ts) = @_;
+  return 0  if !defined $sevenzip || $sevenzip eq '';
+  my($prog) = basename((split(' ',$sevenzip))[0]);
+  my($types) = '7z|lzma|xz';
+  $types .= '|zip|bz2|Z|cab|gz|tar|zst'               if $prog ne '7zr';
+  $types .= '|arj|cpio|deb|iso|lha|lzh|rar|rpm'
+    if $prog ne '7zr' && $prog ne '7za';
+  scalar(grep { /^(?:$types)\z/ } @ts);
+}
+
+# ZIP archives go to 7-Zip first when it is at hand, as in amavis: it reads
+# ZIP64 archives and compression methods which Archive::Zip does not. If
+# 7-Zip can not make sense of the archive, Archive::Zip gets its turn.
+#
+# The archive is always kept along with the members extracted from it. A ZIP
+# file is read from the directory at its end, and what that directory leaves
+# out is not extracted: with two archives joined into one file a program
+# sees the members of one of them only. A virus scanner handed the file
+# itself gets to see all of it.
+#
+sub do_7zip_or_unzip($$) {
+  my($part, $tempdir) = @_;
+  my($sts) = eval { do_7zip($part,$tempdir,$sevenzip) };
+  if ($@ ne '') {
+    my($err) = $@; chomp($err);
+    my($ch_ref) = $part->children;
+    # Running into a limit is not a failure of the decoder, pass it on. So
+    # is a failure which comes after members were extracted: Archive::Zip
+    # would extract them once more, and they would count twice.
+    die "$err\n"  if $err =~ /^Exceeded storage quota/ ||
+                     $err =~ /^Maximum number of files.*exceeded/ ||
+                     $err =~ /^timed out\b/ ||
+                     ($ch_ref && @$ch_ref);
+    do_log(1,sprintf("do_7zip failed on %s, trying Archive::Zip: %s",
+                     $part->base_name, $err));
+    $sts = 0;
+  }
+  return 2  if $sts;
+  do_unzip($part,$tempdir) ? 2 : 0;
+}
+
+# Unpack an archive with 7-Zip (7zz, 7z, or one of the reduced 7za and 7zr).
+#
+# Based on do_7zip of amavis 2.15.0, with these differences:
+# - a password is always supplied. Without one 7-Zip asks for it, and on
+#   getting no answer gives up on the whole archive as soon as it meets an
+#   encrypted member. Given a wrong one it reports such members and carries
+#   on with the rest, which also makes it unnecessary to name the members
+#   to be extracted on its command line;
+# - a compressed stream (xz, lzma, bzip2, zstd, ...) carries no dependable
+#   size of its contents, so it is decompressed through a pipe and charged
+#   to the storage quota as it arrives, the way do_uncompress does it. Only
+#   archives which state the size of each member are extracted to disk, after
+#   the sum of these sizes has been checked against the quota;
+# - members are only looked for in the part of the listing where 7-Zip
+#   lists them, and sizes are summed up no matter what else a line of
+#   listing made of member names and comments may be taken for;
+# - the archive is retained when some of it could not be extracted;
+# - whatever was extracted before a failure is still examined, and the
+#   directory used for extraction is not left behind.
+#
+sub do_7zip($$$) {
+  my($part, $tempdir, $archiver) = @_;
+  ll(4) && do_log(4, "Expanding 7-Zip archive " . $part->base_name);
+  my(@cmd) = split(' ',$archiver);
+  my($decompressor_name) = basename($cmd[0]);
+  snmp_count("OpsDecBy\u${decompressor_name}Attempt");
+  my($fn) = $part->full_name;
+  my($outdir) = "$tempdir/parts/7zip";
+  my(@common) = ('-bd', '-y', '-pmaiad-has-no-password', "-w$tempdir/parts");
+
+  # list the archive in the 'technical' format: its properties come first,
+  # then a line of dashes, then one paragraph of 'Key = value' lines for
+  # each member, with an empty line after each paragraph
+  my($proc_fh,$pid) =
+    run_command(undef, '&1', @cmd, 'l', '-slt', @common, '--', $fn);
+  my($type,$in_members,$cant_open,$enc_archive,$last_line);
+  my($bytes,$entries_cnt,$mem_cnt,$unknown_size,$any_encrypted) = (0,0,0,0,0);
+  my(@enc_names); my($single_name);
+  my($name,$size,$dir,$enc,$seen);  # of the member paragraph being read
+  my($end_of_member) = sub {
+    my($nm) = defined $name ? $name : '';  # a compressed stream has no name
+    if (!$seen) {
+      # empty paragraph
+    } elsif ($dir) {
+      do_log(5,sprintf('do_7zip: member: "%s" (skipped directory)', $nm));
+    } else {
+      if ($entries_cnt++, $MAXFILES && $entries_cnt > $MAXFILES)
+        { die "Maximum number of files ($MAXFILES) exceeded\n" }
+      if ($enc) {
+        do_log(5,sprintf('do_7zip: member: "%s", %s bytes (encrypted)',
+                         $nm, defined $size ? $size : '?'));
+        $any_encrypted = 1;
+        push(@enc_names,$name)  if defined $name;
+      } else {
+        do_log(5,sprintf('do_7zip: member: "%s", %s bytes',
+                         $nm, defined $size ? $size : '?'));
+        $mem_cnt++; $single_name = $name;
+        $unknown_size++  if !defined $size;
+      }
+    }
+    undef $name; undef $size; undef $dir; undef $enc; undef $seen;
+  };
+  my($ln);
+  while (defined($ln = $proc_fh->getline)) {
+    $ln =~ s/\r?\n\z//;  local($1);
+    $last_line = $ln  if $ln =~ /\S/;
+    if ($ln =~ /^(?:ERROR: .*)?Can(?:not| not) open encrypted archive\b/) {
+      $enc_archive = 1;
+    } elsif ($ln =~ /^(?:ERROR:\ .*)? Can(?:not|\ not|'t)\ open\ (?:the\ )?
+                     file\ as\ (?:an\ )?archive\b/x) {
+      $cant_open = 1;
+    } elsif (!$in_members) {
+      if    ($ln eq '----------')        { $in_members = 1 }
+      elsif ($ln =~ /^Type = (.*)\z/s)   { $type = $1  if !defined $type }
+    } elsif ($ln !~ /\S/)                { &$end_of_member() }
+    elsif ($ln =~ /^Path = (.*)\z/s)     { $name = $1; $seen = 1 }
+    elsif ($ln =~ /^Size = ([0-9]*)\z/s) {
+      $seen = 1;
+      # every size counts, even when a line is not what it appears to be
+      if ($1 ne '') { $size = $1; $bytes += $1 }
+    }
+    elsif ($ln =~ /^Folder = \+\z/s)       { $dir = 1 }
+    elsif ($ln =~ /^Attributes = D/s)      { $dir = 1 }
+    elsif ($ln =~ /^Encrypted = \+\z/s)    { $enc = 1 }
+  }
+  &$end_of_member();
+  my($err); $proc_fh->close or $err = $!;
+  my($rv) = $?;
+  if ($enc_archive) {
+    do_log(4,sprintf("do_7zip: %s is an encrypted archive, not even its ".
+                     "list of members can be read", $part->base_name));
+    $part->attributes_add('U','C');
+    return 0;  # nothing to be done about it, leave it as it is
+  }
+  if ($cant_open) {
+    do_log(2,sprintf("do_7zip: %s can not open %s (%s) as an archive",
+                     $decompressor_name, $part->base_name, $part->type_long));
+    return 0;
+  }
+  if (($rv & 0xff) || ($rv >> 8) > 1) {  # exit status 1 is a warning
+    die sprintf("can't get a list of archive members: %s; %s\n",
+                exit_status_str($rv,$err), $last_line);
+  }
+  if ($entries_cnt < 1) {
+    do_log(4,"do_7zip: no archive members in ".$part->base_name);
+    return 0;
+  }
+  snmp_count("OpsDecBy\u${decompressor_name}");
+
+  # members which can not be decrypted are still made known by their name
+  my($parent_placement) = $part->mime_placement;
+  my($item_num) = 0;
+  for my $enc_name (@enc_names) {
+    my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
+    $item_num++; $newpart_obj->mime_placement("$parent_placement/$item_num");
+    $newpart_obj->name_declared($enc_name);
+    $newpart_obj->attributes_add('U','C');
+  }
+  my($retval) = $any_encrypted ? 2 : 1;
+  return $retval  if $mem_cnt < 1;  # nothing there which could be extracted
+
+  my($is_stream) = defined $type && $type =~
+    /^(?:xz|lzma|lzma86|gzip|bzip2|Z|zstd|lz4|lz5|lizard|brotli|lzip|ppmd)\z/i;
+  if ($mem_cnt == 1 && !$any_encrypted && ($is_stream || $unknown_size)) {
+    # a compressed stream: copy what comes out of it, minding the quota
+    my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
+    $newpart_obj->mime_placement("$parent_placement/1");
+    $newpart_obj->name_declared($single_name)
+      if defined $single_name && $single_name ne '';
+    ($proc_fh,$pid) = run_command(undef, '/dev/null', @cmd, 'x', '-so',
+                                  @common, '--', $fn);
+    my($rv2,$rerr) = run_command_copy($newpart_obj->full_name, $proc_fh);
+    if ($rv2) {
+      die sprintf("Error running %s on %s, %s\n", $decompressor_name,
+                  $part->base_name, exit_status_str($rv2,$rerr));
+    }
+    return $retval;
+  }
+  $unknown_size == 0
+    or die "the archive does not tell the size of $unknown_size of its ".
+           "members, not extracting it\n";
+  consumed_bytes($bytes, 'do_7zip-pre', 1);  # pre-check on stated sizes
+
+  my($output_tail) = '';  my($failure);
+  eval {
+    my($errn) = lstat($outdir) ? 0 : 0+$!;
+    $errn == ENOENT  or die "$outdir is in the way\n";
+    ($proc_fh,$pid) = run_command(undef, '&1', @cmd, 'x', @common,
+                                  "-o$outdir", '--', $fn);
+    while (defined($ln = $proc_fh->getline)) {
+      $output_tail = $ln  if $ln =~ /\S/;
+    }
+    $err = undef; $proc_fh->close or $err = $!;
+    $rv = $?;
+    $errn = lstat($outdir) ? 0 : 0+$!;
+    if ($errn != ENOENT) {
+      my($b) = flatten_and_tidy_dir($outdir, "$tempdir/parts", $part,
+                                    $item_num);
+      consumed_bytes($b, 'do_7zip');
+    }
+  };
+  if ($@ ne '') {
+    $failure = $@;  chomp($failure);
+    my($errn) = lstat($outdir) ? 0 : 0+$!;  # don't leave it behind
+    if ($errn != ENOENT) {
+      eval { rmdir_recursively($outdir) };
+      if ($@ ne '') { chomp($@); do_log(-1,"do_7zip: removing $outdir: $@") }
+    }
+    die "$failure\n";
+  }
+  chomp($output_tail);
+  if ($rv & 0xff) {
+    die sprintf("%s was terminated: %s\n",
+                $decompressor_name, exit_status_str($rv,$err));
+  } elsif (($rv >> 8) <= 1) {
+    # fine, exit status 1 is a warning
+  } elsif (($rv >> 8) == 2 && $any_encrypted) {
+    # as expected, it had no use for our password
+  } elsif (($rv >> 8) == 2) {
+    # some members could not be extracted: damaged, or packed by a method
+    # which this program does not know. What it did extract gets examined,
+    # and the archive is kept so that a virus scanner sees all of it.
+    do_log(1,sprintf("do_7zip: %s could not extract all of %s (%s), ".
+                     "archive retained: %s", $decompressor_name,
+                     $part->base_name, $part->type_long, $output_tail));
+    $retval = 2;
+  } else {
+    die sprintf("%s failed on %s: %s; %s\n", $decompressor_name,
+                $part->base_name, exit_status_str($rv,$err), $output_tail);
+  }
+  $retval;
+}
+
 sub do_ole($$) {
   my($part, $tempdir) = @_;
   do_log(4,"Expanding MS OLE document " . $part->base_name);
@@ -15888,19 +16801,30 @@ sub do_executable($$) {
 
   ll(4) && do_log(4,"Check whether ".$part->base_name.
                     " is a self-extracting archive");
+  # A failure of an unpacker is ignored here, the file may simply not be
+  # an archive of that kind. Running into the storage quota or the limit
+  # on the number of files is different: it is passed on to the caller,
+  # like it is for any other archive.
+  my($limit_exceeded) = sub {
+    $_[0] =~ /^Exceeded storage quota/ ||
+    $_[0] =~ /^Maximum number of files.*exceeded/;
+  };
   # ZIP?
   return 2  if eval { do_unzip($part, $tempdir) };
   chomp($@);
+  die "$@\n"  if &$limit_exceeded($@);
   do_log(-1,"do_executable/do_unzip failed, ignoring: $@")  if $@ ne '';
 
   # RAR?
   return 2  if defined $unrar && eval { do_unrar($part, $tempdir) };
   chomp($@);
+  die "$@\n"  if &$limit_exceeded($@);
   do_log(-1,"do_executable/do_unrar failed, ignoring: $@")  if $@ ne '';
 
   # LHA?
   return 2  if defined $lha && eval { do_lha($part, $tempdir) };
   chomp($@);
+  die "$@\n"  if &$limit_exceeded($@);
   do_log(-1,"do_executable/do_lha failed, ignoring: $@")    if $@ ne '';
 
 # # ARJ?
@@ -15922,7 +16846,8 @@ sub do_executable($$) {
 sub run_command_copy($$) {
   my($outfile, $ifh) = @_;
   my($ofh) = IO::File->new;
-  $ofh->open($outfile,'>') or die "Can't create file $outfile: $!";
+  $ofh->open($outfile, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
+    or die "Can't create file $outfile: $!";
   binmode($ofh) or die "Can't set file $outfile to binmode: $!";
   binmode($ifh) or die "Can't set binmode on pipe: $!";
   my($len, $buf, $offset, $written);
