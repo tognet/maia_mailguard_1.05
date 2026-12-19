@@ -112,6 +112,12 @@ else
     fail "the upgrade stopped with status $?"
 fi
 cat /tmp/upgrade.log
+# what it warned about, checked against tests/expected-warnings.txt
+if sh tests/warnings.sh "freebsd-$(freebsd-version -u | sed 's/-.*//')" upgrade:/tmp/upgrade.log; then
+    ok "the upgrade warned of nothing but what tests/expected-warnings.txt lists"
+else
+    fail "the upgrade warned of things tests/expected-warnings.txt does not list, above"
+fi
 backup=$(ls -d /var/backups/maia-upgrade-* 2>/dev/null | head -n 1)
 
 note "the roles it found"

@@ -29,6 +29,8 @@ note() { echo; echo "=== $*"; }
 # when the test started: what maiad logs from then on is checked for virus
 # scanners that failed
 test_started=$(date '+%Y-%m-%d %H:%M:%S')
+# admin/configtest.php's page, for tests/warnings.sh
+rm -f /tmp/configtest-php.html
 # wait_until SECONDS COMMAND...: try the command once a second.
 wait_until() {
     local limit=$1 n=0
@@ -387,6 +389,7 @@ if [ "$no_web" != 1 ]; then
         *) fail "http://127.0.0.1/maia/ is not served by index.php: $(echo "$got" | cut -c1-200)" ;;
     esac
     page=$(curl -s -S --max-time 60 "http://127.0.0.1/maia/admin/configtest.php" 2>&1)
+    printf '%s\n' "$page" >/tmp/configtest-php.html
     echo "$page" | sed -e 's/<[^>]*>/ /g' -e 's/&nbsp;/ /g' | tr -s ' \t' ' ' | grep -v '^ *$' | cut -c1-160 | head -n 80
     if echo "$page" | grep -q -i -e 'Fatal error' -e 'Parse error' -e 'Uncaught'; then
         fail "admin/configtest.php ends in a PHP error"
@@ -526,6 +529,18 @@ PY
         *) fail "with \$auth_imap_allow_plaintext false, it did not refuse that server: $got" ;;
     esac
     kill "$imap_server" 2>/dev/null
+fi
+
+# What the installer, configtest.pl, configtest.php and the mail log warned
+# about, each checked against tests/expected-warnings.txt
+note "warnings"
+journalctl --no-pager -q --since "$test_started" >/tmp/maillog-test.txt 2>/dev/null
+set -- configtest.pl:/tmp/configtest.log configtest.php:/tmp/configtest-php.html maillog:/tmp/maillog-test.txt
+[ "${MAIA_TEST_INSTALLED:-0}" = 1 ] || set -- install:/tmp/install.log "$@"
+if sh tests/warnings.sh "$installer" "$@"; then
+    ok "nothing warned of but what tests/expected-warnings.txt lists"
+else
+    fail "warnings that tests/expected-warnings.txt does not list, above"
 fi
 
 if [ "$failures" -gt 0 ]; then

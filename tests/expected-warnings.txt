@@ -1,0 +1,9 @@
+# The warnings an install or upgrade may show, and why each is all right
+# (tests/warnings.sh). Four fields, separated by a tab: the platforms
+# (comma-separated shell patterns, as the tests name them: debian-13,
+# freebsd-15, openbsd, netbsd; * for all), the kind of output (install,
+# upgrade, configtest.pl, configtest.php, maiad, or *), an extended regular
+# expression the warning has to match, and why it is expected.
+#
+# A warning that is not here fails the test. Before adding one, make sure it
+# is not something to fix.

@@ -27,6 +27,8 @@ note() { echo; echo "=== $*"; }
 # maiad's syslog files, and how big they were when the test started: what
 # maiad logs from then on is checked for virus scanners that failed
 maiad_logs_start=/tmp/maiad-logs-at-start
+# admin/configtest.php's page, for tests/warnings.sh
+rm -f /tmp/configtest-php.html
 for f in /var/log/maillog /var/log/maiad.log /var/log/maia/maiad.log; do
     echo "$f $(wc -c 2>/dev/null <"$f" | tr -d ' ')"
 done >"$maiad_logs_start"
@@ -393,6 +395,7 @@ if [ "$no_web" != 1 ]; then
     fi
     page=$(ftp -V -o - "$web_url/admin/configtest.php" 2>&1) \
         || fail "admin/configtest.php could not be fetched: $(echo "$page" | head -n 2 | cut -c1-200)"
+    printf '%s\n' "$page" >/tmp/configtest-php.html
     echo "$page" | sed -e 's/<[^>]*>/ /g' -e 's/&nbsp;/ /g' | tr -s ' \t' ' ' | grep -v '^ *$' | cut -c1-160 | head -n 80
     if echo "$page" | grep -q -i -e 'Fatal error' -e 'Parse error' -e 'Uncaught'; then
         fail "admin/configtest.php ends in a PHP error"
@@ -466,6 +469,18 @@ if [ "$no_web" != 1 ]; then
         *)
             fail "Maia's IMAP client is not the Net_IMAP PHP finds, or did not refuse: $(echo "$imap" | tr '\n' ' ' | cut -c1-200)" ;;
     esac
+fi
+
+# What the installer, configtest.pl, configtest.php and the mail log warned
+# about, each checked against tests/expected-warnings.txt
+note "warnings"
+maiad_logged >/tmp/maillog-test.txt
+set -- configtest.pl:/tmp/configtest.log configtest.php:/tmp/configtest-php.html maillog:/tmp/maillog-test.txt
+[ "${MAIA_TEST_INSTALLED:-0}" = 1 ] || set -- install:/tmp/install.log "$@"
+if sh tests/warnings.sh "netbsd-$release" "$@"; then
+    ok "nothing warned of but what tests/expected-warnings.txt lists"
+else
+    fail "warnings that tests/expected-warnings.txt does not list, above"
 fi
 
 if [ "$failures" -gt 0 ]; then
