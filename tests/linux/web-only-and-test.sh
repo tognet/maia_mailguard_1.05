@@ -117,9 +117,13 @@ perl -MNet::SMTP -e '
 ' "$fqdn" && ok "127.0.0.1:10025 takes the mail" || fail "127.0.0.1:10025 does not take the mail"
 wait_until 60 delivered "through 10025" && ok "mail through 127.0.0.1:10025 is delivered" \
     || fail "mail through 127.0.0.1:10025 is not delivered"
-queue=$(postqueue -p 2>&1)
-echo "$queue" | grep -q 'Mail queue is empty' && ok "Postfix's queue is empty" \
-    || { fail "mail waits in Postfix's queue:"; echo "$queue" | head -n 20; }
+# (Postfix removes a message from its queue a moment after it is delivered)
+queue_empty() { postqueue -p 2>&1 | grep -q 'Mail queue is empty'; }
+if wait_until 30 queue_empty; then
+    ok "Postfix's queue is empty"
+else
+    fail "mail waits in Postfix's queue:"; postqueue -p 2>&1 | head -n 20
+fi
 
 note "the web interface"
 page=$(curl -s -S --max-time 30 "http://127.0.0.1/maia/login.php" 2>&1)

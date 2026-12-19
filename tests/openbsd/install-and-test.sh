@@ -144,7 +144,14 @@ note "configtest.pl, as _maia"
 su -s /bin/sh _maia -c /var/lib/maia/scripts/configtest.pl >/tmp/configtest.log 2>&1
 status=$?
 cut -c1-200 /tmp/configtest.log
-if [ "$status" = 0 ] && ! grep -q -i -e 'FAILED' -e 'not found' -e 'NOT INSTALLED' /tmp/configtest.log; then
+# An upgraded install may lack GeoIP2::Database::Reader, new in 1.0.6 for
+# SpamAssassin's optional RelayCountry plugin: the installers install it,
+# the upgrade, which installs only what is required, says it is missing
+ct_problems=$(grep -i -e 'FAILED' -e 'not found' -e 'NOT INSTALLED' /tmp/configtest.log)
+if [ "${MAIA_TEST_INSTALLED:-0}" = 1 ]; then
+    ct_problems=$(printf '%s\n' "$ct_problems" | grep -v '^GeoIP2::Database::Reader ')
+fi
+if [ "$status" = 0 ] && [ -z "$ct_problems" ]; then
     ok "configtest.pl has nothing to complain about"
 else
     fail "configtest.pl (status $status) reports problems, above"
