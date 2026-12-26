@@ -502,13 +502,13 @@ done
 [ -z "$wrong" ] && ok "every release with an installer gets it, and Debian 11's says that it is about to go" \
     || fail "./install -n is wrong for:$wrong"
 wrong=
-for want in "debian|10|Debian GNU/Linux 10 (buster)|Debian 12 or 13" "centos|7|CentOS Linux 7 (Core)|Rocky Linux" \
-    "ubuntu|20.04|Ubuntu 20.04.6 LTS|Ubuntu 24.04" "rocky|8.10|Rocky Linux 8.10|Rocky Linux 9 or 10" \
-    "freebsd|13.5|FreeBSD 13.5-RELEASE|FreeBSD 14 or 15"; do
-    _id=${want%%|*}; _r=${want#*|}; _v=${_r%%|*}; _r=${_r#*|}
-    system "$_id" "$_v" "${_r%%|*}"
+for want in "debian=10=Debian GNU/Linux 10 (buster)=Debian 12 or 13" "centos=7=CentOS Linux 7 (Core)=Rocky Linux" \
+    "ubuntu=20.04=Ubuntu 20.04.6 LTS=Ubuntu 24.04" "rocky=8.10=Rocky Linux 8.10=Rocky Linux 9 or 10" \
+    "freebsd=13.5=FreeBSD 13.5-RELEASE=FreeBSD 14 or 15"; do
+    _id=${want%%=*}; _r=${want#*=}; _v=${_r%%=*}; _r=${_r#*=}
+    system "$_id" "$_v" "${_r%%=*}"
     MAIA_OS_RELEASE=$work/os-release sh ./install >"$work/out" 2>&1 </dev/null
-    [ "$?" = 1 ] && grep -q -F "${_r%%|*} is too old" "$work/out" && tr '\n' ' ' <"$work/out" | grep -q -F "${_r##*|}" \
+    [ "$?" = 1 ] && grep -q -F "${_r%%=*} is too old" "$work/out" && tr '\n' ' ' <"$work/out" | grep -q -F "${_r##*=}" \
         && grep -q 'Nothing was installed, and nothing changed' "$work/out" && ! grep -q 'by hand' "$work/out" \
         || wrong="$wrong $_id-$_v"
 done
