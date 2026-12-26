@@ -27,13 +27,8 @@ fedora_ver=$(. /etc/os-release; echo "${VERSION_ID:-}")
 stage "Maia Mailguard: the installer for Fedora (this is Fedora $fedora_ver)"
 
 # It is tested on Fedora 44 and 45. An earlier release no longer gets
-# updates, and its packages may be gone from the mirrors.
-case "$fedora_ver" in
-  ''|*[!0-9]*) ;;
-  *) if [ "$fedora_ver" -lt 44 ]; then
-       warn "Fedora $fedora_ver no longer gets updates; the installer is tested on Fedora 44 and 45"
-     fi ;;
-esac
+# updates, and its packages may be gone from the mirrors: a new install stops
+# there (release_check, installer-lib.sh; frontend/releases.sh).
 
 # Maia installed here already: upgraded instead (see docs/upgrade.txt)
 upgrade_if_installed "$@"

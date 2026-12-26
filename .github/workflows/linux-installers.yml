@@ -31,7 +31,8 @@ name: linux-installers
 # IMAP, POP3 and port 587 (MAIA_TEST_DELIVERY=local, tests/mailboxes-test.sh).
 # Not tested: rhel-9 and rhel-10, whose packages need a Red Hat
 # subscription; and debian-11, whose long-term support ended on 31 August
-# 2026 and whose packages the mirrors no longer all serve.
+# 2026 and whose packages the mirrors no longer all serve (its installer
+# goes after Maia Mailguard 1.0.6).
 #
 # It also tests the upgrade (docs/upgrade.txt): the "upgrade" job installs an
 # earlier Maia on Debian 12, with the installer of that version, changes a

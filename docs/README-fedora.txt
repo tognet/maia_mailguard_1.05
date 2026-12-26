@@ -23,8 +23,9 @@ when asked to, MariaDB with Maia's database.
 
 A Fedora release is supported for about 13 months, so the installer is
 not named for one: it is tested on the releases supported when it was
-last changed, Fedora 44 and 45. On an earlier release it warns that the
-release no longer gets updates, and goes on. Earlier versions of Maia had
+last changed, Fedora 44 and 45. On an earlier release, which no longer gets
+updates, a new install stops and says so; a Maia Mailguard that is there
+already can be upgraded still. Earlier versions of Maia had
 installers/fedora-42.sh instead.
 
 

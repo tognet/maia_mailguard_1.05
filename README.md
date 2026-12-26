@@ -9,7 +9,7 @@ Maia Mailguard 1.0.6 has been confirmed working on the following platforms:
 * Alma Linux 9,10 ([notes](docs/README-rhel-family.txt))
 * Arch 2025.12.01 ([notes](docs/README-arch.txt))
 * Centos 10 ([notes](docs/README-rhel-family.txt))
-* Debian 11,12,13 ([notes](docs/README-debian.txt))
+* Debian 12,13 ([notes](docs/README-debian.txt)); Debian 11 for the last time in 1.0.6, as its support has ended
 * Fedora 44,45 ([notes](docs/README-fedora.txt))
 * FreeBSD 14 and 15 ([notes](docs/README-freebsd.txt))
 * OpenBSD 7.9 and 8.0 ([notes](docs/README-openbsd.txt))

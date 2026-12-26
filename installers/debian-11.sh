@@ -23,12 +23,13 @@ installer_options "$@"
 
 stage "Maia Mailguard: the installer for Debian 11"
 
+# Debian 11's support has ended, and this installer is to be removed after
+# Maia Mailguard 1.0.6: upgrade_if_installed says so first, and asks whether to
+# go on (release_check, installer-lib.sh).
+#
 # Maia installed here already: upgraded instead (see docs/upgrade.txt)
 upgrade_if_installed "$@"
 
-warn "Debian 11 reached the end of its long-term support on 31 August 2026."
-warn "Debian's mirrors no longer serve all of its packages, so this installer"
-warn "may fail, and it is no longer tested. Debian 12 or 13 is recommended."
 echo "This install script is for Debian 11 Bullseye"
 echo "It installs a MariaDB server here, or uses a MariaDB, MySQL or"
 echo "PostgreSQL database on another server."

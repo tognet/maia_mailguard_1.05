@@ -203,5 +203,6 @@ PARTS=mx scan) is tested with tests/parts-and-test.sh, on Debian 13 and
 Rocky Linux 10, and on another system when its installer changes.
 
 Debian 11's long-term support ended on 31 August 2026, and Debian's
-mirrors no longer serve all of its packages. debian-11.sh is kept, but it
-may fail and is no longer tested; it says so when it starts.
+mirrors no longer serve all of its packages. debian-11.sh may fail and is no
+longer tested. It says so when it starts, and, unattended, goes on. It will
+be removed after Maia Mailguard 1.0.6.

@@ -41,8 +41,14 @@ release=$(uname -r)
 case "$release" in
 7.9|8.0) ;;
 *)
-  warn "this installer is for OpenBSD 7.9 and 8.0; this is OpenBSD $release"
-  needs_attention
+  # (one that is too old is upgrade_if_installed's to say: release_check,
+  # installer-lib.sh. This is for one newer than this source tree.)
+  . ./frontend/releases.sh
+  release_here
+  if [ -z "$rel_state" ]; then
+    warn "this installer is for OpenBSD 7.9 and 8.0; this is OpenBSD $release"
+    needs_attention
+  fi
   ;;
 esac
 

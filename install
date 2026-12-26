@@ -40,19 +40,10 @@ which) only_say=1 ;;
 *) only_say=0 ;;
 esac
 
-# this system
-id=; ver=; name=
-if [ -r /etc/os-release ]; then
-    id=$(. /etc/os-release; echo "${ID:-}")
-    ver=$(. /etc/os-release; echo "${VERSION_ID:-}")
-    name=$(. /etc/os-release; echo "${PRETTY_NAME:-}")
-fi
-if [ -z "$id" ]; then
-    id=$(uname -s | tr '[:upper:]' '[:lower:]')
-    ver=$(uname -r)
-fi
-major=${ver%%[.-]*}
-[ -n "$name" ] || name="$id $ver"
+# this system (frontend/releases.sh)
+. ./frontend/releases.sh
+release_here
+id=$rel_id; major=$rel_major; name=$rel_name
 
 installer=
 for f in "installers/$id.sh" "installers/$id-$major.sh"; do
@@ -63,6 +54,15 @@ for f in "installers/$id.sh" "installers/$id-$major.sh"; do
 done
 
 if [ -z "$installer" ]; then
+    # one that had an installer once, or would need to be newer
+    case "$rel_state" in
+    past | old)
+        release_say install
+        echo
+        echo "Nothing was installed, and nothing changed."
+        exit 1
+        ;;
+    esac
     echo "There is no installer here for this system, $name."
     others=$(ls installers/"$id"-*.sh 2>/dev/null)
     if [ -n "$id" ] && [ -n "$others" ]; then
@@ -80,6 +80,10 @@ if [ "$only_say" = 1 ]; then
     echo "This system is $name. Its installer is $installer:"
     echo
     echo "  sh $installer"
+    if [ -n "$rel_state" ]; then
+        echo
+        release_say install
+    fi
     exit 0
 fi
 

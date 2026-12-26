@@ -19,6 +19,28 @@ Five parts, which can all be on one host or be spread over several:
 The installers set up the mail server and the scanner together.
 
 
+A system that is too old
+------------------------
+
+A release whose support has ended (Debian 10, Ubuntu 20.04, CentOS 7,
+Fedora 43 or FreeBSD 13, say) no longer gets the regular security fixes,
+and its packages leave the mirrors. A new install stops there before it
+asks anything: it says since when, and which releases Maia has installers
+for. Nothing is installed or changed. So does --rescue, which is a new
+install. RHEL 8 and its relatives are too old for this version of Maia too.
+
+A Maia Mailguard that is on such a host already is upgraded still, with a
+warning, where there is an installer that serves the system (Fedora,
+OpenBSD, NetBSD).
+
+Debian 11's support has ended too. Its installer is here for the last time,
+and will be removed after Maia Mailguard 1.0.6: it says so first, and asks
+whether to go on, with no as the answer offered. Unattended, it warns and
+goes on.
+
+The releases are listed in frontend/releases.sh.
+
+
 On a host that has no Maia Mailguard
 ------------------------------------
 

@@ -42,8 +42,14 @@ release=$(uname -r)
 case "$release" in
 10.*|11.*) ;;
 *)
-  warn "this installer is for NetBSD 10 and 11; this is NetBSD $release"
-  needs_attention
+  # (one that is too old is upgrade_if_installed's to say: release_check,
+  # installer-lib.sh. This is for one newer than this source tree.)
+  . ./frontend/releases.sh
+  release_here
+  if [ -z "$rel_state" ]; then
+    warn "this installer is for NetBSD 10 and 11; this is NetBSD $release"
+    needs_attention
+  fi
   ;;
 esac
 

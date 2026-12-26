@@ -4,10 +4,12 @@ Maia Mailguard on Debian
 How Maia is installed on Debian, and what is particular to it. Ubuntu has
 its own notes, docs/README-ubuntu.txt.
 
-  Releases     Debian 12 and 13. Debian 11 has an installer too, but
-               reached the end of its long-term support in August 2026:
-               its mirrors no longer serve all of its packages, and the
-               installer warns that it may fail.
+  Releases     Debian 12 and 13. Debian 11 has an installer too, for the
+               last time: its long-term support ended in August 2026, and
+               its mirrors no longer serve all of its packages. The
+               installer says so, and asks whether to go on. It will be
+               removed after Maia Mailguard 1.0.6. On an earlier Debian,
+               ./install says that it is too old, and stops.
   Installers   installers/debian-12.sh, debian-13.sh (and debian-11.sh).
                ./install runs the one for the release.
   Unattended   docs/linux-unattended-install.txt

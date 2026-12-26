@@ -1920,6 +1920,41 @@ menus_offer() {
   esac
 }
 
+# release_check WHEN: this host's release (frontend/releases.sh). One whose
+# support has ended is too old for a new install, and for --rescue, which is
+# one: the installer stops, before anything is changed. The Maia Mailguard
+# that is on such a host already can be upgraded still, with a warning. One
+# whose installer is about to be removed is warned of, and a new install
+# there asks whether to go on (frontend/release-note.sh); unattended, it goes
+# on. WHEN is start (nothing is asked yet: only a stop is said), install or
+# upgrade.
+release_check() {
+  . ./frontend/releases.sh
+  release_here
+  [ -n "$rel_state" ] || return 0
+  case "$rel_state:$1" in
+  past:upgrade | old:upgrade) ;;
+  past:* | old:*)
+    if [ "$1" = start ] && [ "$_rescue" != 1 ] && sh ./upgrade/maia-upgrade.sh --installed; then
+      return 0
+    fi
+    echo
+    release_say install >&2
+    echo
+    fail "nothing was installed, and nothing changed"
+    exit 1
+    ;;
+  *:start) return 0 ;;
+  esac
+  if [ "$UNATTENDED" = 1 ]; then
+    echo
+    release_say "$1" >&2
+    warn "$rel_name has reached the end of its support${rel_ended:+ ($rel_ended)}"
+  else
+    sh ./frontend/release-note.sh "$1" || exit 1
+  fi
+}
+
 # upgrade_if_installed "$@": when Maia is installed on this host already, it
 # is upgraded instead of installed over (upgrade/maia-upgrade.sh, see
 # docs/upgrade.txt), and the installer ends there. The upgrade installs what
@@ -1948,14 +1983,18 @@ upgrade_if_installed() {
   # (an installer that did not read its options first: now)
   [ "$options_done" = 1 ] || installer_options "$@"
   _rescue=${MAIA_INSTALL_RESCUE:-0}
+  # (a release that is too old: said before anything else is asked)
+  release_check start
   menus_offer
   if [ "$_rescue" = 1 ]; then
+    release_check install
     sh ./upgrade/maia-upgrade.sh --rescue || exit 1
     after_rescue
     return 0
   fi
   echo "Looking at what is on this host already: a moment..."
   if sh ./upgrade/maia-upgrade.sh --installed; then
+    release_check upgrade
     if [ "$UNATTENDED" = 1 ]; then
       echo "(To start over instead, as on a new host, run this installer with --rescue:"
       echo "see \"Starting over\" in docs/upgrade.txt.)"
@@ -1964,6 +2003,7 @@ upgrade_if_installed() {
       # start over, or leave (frontend/found.sh)
       _do=$(sh ./frontend/found.sh) || exit 1
       if [ "$_do" = rescue ]; then
+        release_check install
         sh ./upgrade/maia-upgrade.sh --rescue || exit 1
         after_rescue
         return 0
@@ -1972,6 +2012,7 @@ upgrade_if_installed() {
     MAIA_INSTALLER=$(basename "$0" .sh) sh ./upgrade/maia-upgrade.sh
     exit $?
   fi
+  release_check install
 }
 
 # slow: said under a stage that takes a while, so that a quiet terminal is
